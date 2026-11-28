@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MusicProvider } from '@/components/MusicProvider';
 import { preloadArtwork } from '@/ui/preload';
+import { startProfileSync } from '@/lib/profileSync';
 import '../src/ui/global.css';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -18,7 +19,8 @@ export default function RootLayout() {
   const [settingsReady,setSettingsReady] = useState(false);
   useEffect(()=>{
     let active=true;
-    void Promise.allSettled([useGameStore.persist.rehydrate(),useAudioStore.persist.rehydrate()]).then(()=>{if(active)setSettingsReady(true);});
+    // Sync the profile only after the phone's saved copy is loaded, so the first comparison is meaningful.
+    void Promise.allSettled([useGameStore.persist.rehydrate(),useAudioStore.persist.rehydrate()]).then(()=>{startProfileSync();if(active)setSettingsReady(true);});
     return()=>{active=false;};
   },[]);
   useEffect(() => { if ((loaded || error) && settingsReady) void SplashScreen.hideAsync(); }, [loaded,error,settingsReady]);

@@ -9,7 +9,8 @@ import { type Artwork } from './artwork';
 import { useAndroidBack } from './useAndroidBack';
 import { ConnectionScreen } from './ConnectionScreen';
 import { useRoomConnection } from './useRoomConnection';
-import { roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
+import { claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
+import { loadMoveSecret } from './moveSecret';
 
 type Phase = 'selecting'|'waiting'|'counting'|'reveal'|'feedback';
 type Overlay = null|'pause'|'quit'|'restart';
@@ -183,15 +184,44 @@ export function SoloGameScreen() {
 
 function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myUid:string;onError:()=>void;onPause:()=>void;suspended?:boolean}) {
   const isHost=room.creator.uid===myUid;
+  const seat=isHost?'creator':'joiner',other=isHost?'joiner':'creator';
+  const matchId=room.matchId??0;
   const choices=room.roundChoices[room.currentRound];
   const [phase,setPhase]=useState<Phase>('selecting');
   const [countdown,setCountdown]=useState(1);
   const [chosen,setChosen]=useState<Choice>(null);
+  // Moves are committed as hashes and revealed only once both players have chosen (see firestore.rules).
   const both=!!choices?.creatorChoice&&!!choices?.joinerChoice;
-  const myMove=(isHost?choices?.creatorChoice:choices?.joinerChoice)??chosen;
-  const theirMove=(isHost?choices?.joinerChoice:choices?.creatorChoice)??null;
+  const bothCommitted=!!choices?.creatorCommit&&!!choices?.joinerCommit;
+  const myCommitted=!!choices?.[`${seat}Commit`];
+  const myRevealed=!!choices?.[`${seat}Choice`];
+  const theirRevealed=!!choices?.[`${other}Choice`];
+  const myMove=choices?.[`${seat}Choice`]??chosen;
+  const theirMove=choices?.[`${other}Choice`]??null;
   const actualResult=choices?.creatorChoice&&choices.joinerChoice?winner(choices.creatorChoice,choices.joinerChoice):null;
-  const result:RoundMark|undefined=actualResult==='draw'?'draw':actualResult?(actualResult===(isHost?'creator':'joiner')?'win':'lose'):undefined;
+  const result:RoundMark|undefined=actualResult==='draw'?'draw':actualResult?(actualResult===seat?'win':'lose'):undefined;
+  // After an app restart mid-round, show the move this phone committed.
+  useEffect(()=>{
+    if(!myCommitted||myRevealed)return;
+    let live=true;
+    void loadMoveSecret(room.roomId,matchId,room.currentRound).then(secret=>{if(live&&secret)setChosen(secret.move);});
+    return()=>{live=false;};
+  },[myCommitted,myRevealed,room.roomId,matchId,room.currentRound]);
+  // Both committed: reveal this phone's move (retrying until the room shows it).
+  useEffect(()=>{
+    if(!bothCommitted||myRevealed||suspended)return;
+    const reveal=()=>{void revealOnlineMove(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    reveal();
+    const timer=setInterval(reveal,2000);
+    return()=>clearInterval(timer);
+  },[bothCommitted,myRevealed,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  // The opponent saw this reveal but will not reveal theirs: after 20 s (server time) the round is ours.
+  useEffect(()=>{
+    if(!myRevealed||theirRevealed||!choices?.[`${other}Commit`]||suspended)return;
+    const claim=()=>{void claimForfeit(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    const first=setTimeout(claim,21000),again=setInterval(claim,5000);
+    return()=>{clearTimeout(first);clearInterval(again);};
+  },[myRevealed,theirRevealed,choices,other,suspended,room.roomId,myUid,matchId,room.currentRound]);
   useEffect(()=>{
     if(!both||room.status!=='playing'||suspended)return;
     // Either connected player can settle; the transaction makes duplicate calls harmless.
@@ -199,14 +229,14 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
     return()=>timers.forEach(clearTimeout);
   },[both,isHost,room.currentRound,room.roomId,room.status,onError,suspended]);
   const makeMove=async(move:Move)=>{
-    if(phase!=='selecting'||suspended||myMove)return;
+    if(phase!=='selecting'||suspended||myMove||myCommitted)return;
     setChosen(move);setPhase('waiting');
-    try{const accepted=await submitOnlineMove(room.roomId,myUid,room.matchId??0,room.currentRound,move);if(!accepted){setChosen(null);setPhase('selecting');}}
+    try{const accepted=await submitOnlineMove(room.roomId,myUid,matchId,room.currentRound,move);if(!accepted){setChosen(null);setPhase('selecting');}}
     catch{setChosen(null);setPhase('selecting');}
   };
   const history=Object.keys(room.roundWinners).sort((a,b)=>Number(a)-Number(b)).map(k=>room.roundWinners[k]==='draw'?'draw':room.roundWinners[k]===(isHost?'creator':'joiner')?'win':'lose') as RoundMark[];
   const me=isHost?room.creator:room.joiner,opponent=isHost?room.joiner:room.creator;
-  return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&myMove?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
+  return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
 }
 
 export function MultiplayerGameScreen() {

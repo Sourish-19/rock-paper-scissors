@@ -53,3 +53,8 @@ example
 .ui-reconstruction/sharing-verify/
 .ui-reconstruction/sharing-tests/
 .ui-reconstruction/android-tools/
+
+# Firebase emulator logs
+firebase-debug.log
+firestore-debug.log
+ui-debug.log

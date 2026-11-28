@@ -59,6 +59,7 @@ export interface GameStore {
   setGameMode: (mode: 'single' | 'multi') => void;
   setMaxRounds: (maxRounds: number) => void;
   incrementStreak: () => void;
+  setWinStreak: (winStreak: number) => void;
   resetStreak: () => void;
 }
 
@@ -167,6 +168,7 @@ export const useGameStore = create<GameStore>()(persist((set) => ({
     }
   })),
   incrementStreak: () => set((state) => ({ winStreak: state.winStreak + 1 })),
+  setWinStreak: (winStreak) => set({ winStreak }),
   resetStreak: () => set({ winStreak: 0 }),
 }), {
   name:'rps-player-progress-v1',

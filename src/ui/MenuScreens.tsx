@@ -6,6 +6,7 @@ import { auth } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, box, CANVAS, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
+import { deleteSavedProfile } from '@/lib/profileSync';
 import { releaseUsername, reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
 import { BackCloud, BurstSprite, DriftingCloud, FrontCloud, HomeIsland, HoveringIsland, useBurst } from './motion';
 
@@ -321,6 +322,7 @@ export function DeleteAccountScreen() {
       else if (Platform.OS === 'web') await reauthenticateWithPopup(current, new GoogleAuthProvider());
       const name = current.displayName || useGameStore.getState().userProfile.username;
       await releaseUsername(name, current.uid).catch(() => {});
+      await deleteSavedProfile(current.uid).catch(() => {});
       await deleteUser(current);
       useGameStore.getState().forgetAccount(current.uid);
       router.dismissAll();

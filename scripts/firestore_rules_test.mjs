@@ -1,0 +1,181 @@
+// Firestore security rules tests (firestore.rules) against the local emulator. No live project is touched.
+// Usage: npx firebase-tools emulators:exec --only firestore "node scripts/firestore_rules_test.mjs"
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { deleteDoc, doc, getDoc, getDocs, collection, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
+
+const env = await initializeTestEnvironment({
+  projectId: 'rps-rules-test',
+  firestore: { rules: fs.readFileSync('firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
+});
+const HOST = 'host-uid', GUEST = 'guest-uid', OUTSIDER = 'outsider-uid';
+const db = uid => env.authenticatedContext(uid).firestore();
+const ago = s => Timestamp.fromMillis(Date.now() - s * 1000);
+const later = h => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);
+const player = (uid, name) => ({ uid, username: name, crowns: 2, gender: 'male', score: 0 });
+const secret = () => randomBytes(16).toString('hex');
+const commitOf = (move, salt) => createHash('sha256').update(`${move}:${salt}`).digest('hex');
+
+let failures = 0, n = 0;
+async function test(name, fn) {
+  n++;
+  try { await fn(); console.log(`PASS  ${name}`); }
+  catch (e) { failures++; console.log(`FAIL  ${name}\n      ${e?.message ?? e}`); }
+}
+const allow = (name, p) => test(`allows: ${name}`, () => assertSucceeds(p()));
+const deny = (name, p) => test(`blocks: ${name}`, () => assertFails(p()));
+
+const newRoom = (code, over = {}) => ({
+  roomId: code, status: 'waiting', maxRounds: 3, currentRound: 1, creator: player(HOST, 'HOSTY'), joiner: null,
+  roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, createdAt: Date.now(),
+  matchId: 0, expireAt: later(24), ...over,
+});
+const playingRoom = (code, over = {}) => newRoom(code, { status: 'playing', joiner: player(GUEST, 'GUESTY'), startedAt: ago(5), ...over });
+async function seed(code, data) {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'rooms', code), data));
+}
+const room = (uid, code) => doc(db(uid), 'rooms', code);
+const read = async code => {
+  let data;
+  await env.withSecurityRulesDisabled(async ctx => { data = (await getDoc(doc(ctx.firestore(), 'rooms', code))).data(); });
+  return data;
+};
+
+await env.clearFirestore();
+
+// ---------------------------------------------------------------- create, read
+await allow('host creates a valid room', () => setDoc(room(HOST, '100001'), newRoom('100001')));
+await deny('creating a room in someone else\'s name', () => setDoc(room(OUTSIDER, '100002'), newRoom('100002')));
+await deny('creating a room with a guest already seated', () => setDoc(room(HOST, '100003'), newRoom('100003', { joiner: player(GUEST, 'G') })));
+await deny('creating a best-of-7 room', () => setDoc(room(HOST, '100004'), newRoom('100004', { maxRounds: 7 })));
+await deny('an expiry far in the future (dodging clean-up)', () => setDoc(room(HOST, '100005'), newRoom('100005', { expireAt: later(24 * 5) })));
+await deny('starting with a head-start score', () => setDoc(room(HOST, '100006'), newRoom('100006', { creator: { ...player(HOST, 'H'), score: 2 } })));
+await allow('anyone signed in reads a room by its code', () => getDoc(room(OUTSIDER, '100001')));
+await deny('listing every room', () => getDocs(collection(db(OUTSIDER), 'rooms')));
+await deny('signed-out reads', () => getDoc(doc(env.unauthenticatedContext().firestore(), 'rooms', '100001')));
+
+// ---------------------------------------------------------------- lobby
+await deny('host joining their own room', () => updateDoc(room(HOST, '100001'), { joiner: player(HOST, 'H'), status: 'ready' }));
+await deny('joining with points already on the board', () => updateDoc(room(GUEST, '100001'), { joiner: { ...player(GUEST, 'G'), score: 1 }, status: 'ready' }));
+await allow('guest joins a waiting room', () => updateDoc(room(GUEST, '100001'), { joiner: player(GUEST, 'GUESTY'), status: 'ready' }));
+await deny('a third player taking the seat', () => updateDoc(room(OUTSIDER, '100001'), { joiner: player(OUTSIDER, 'O'), status: 'ready' }));
+await deny('guest starting the match', () => updateDoc(room(GUEST, '100001'), { status: 'playing' }));
+await allow('host starts the match', () => updateDoc(room(HOST, '100001'), { status: 'playing' }));
+
+// ---------------------------------------------------------------- commit / reveal / settle
+const hostSalt = secret(), guestSalt = secret();
+await allow('host commits a hidden move', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.creatorCommit': commitOf('rock', hostSalt) }));
+await test('the opponent cannot see the move after a commit', async () => {
+  const r = (await getDoc(room(GUEST, '100001'))).data().roundChoices['1'];
+  if ('creatorChoice' in r || 'creatorSalt' in r) throw new Error('move visible: ' + JSON.stringify(r));
+});
+await deny('host changing their commitment', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.creatorCommit': commitOf('paper', hostSalt) }));
+await deny('host committing for the guest', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.joinerCommit': commitOf('paper', guestSalt) }));
+await deny('a commitment that is not a sha-256 hash', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerCommit': 'scissors' }));
+await deny('host revealing before the guest has committed', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.creatorChoice': 'rock', 'roundChoices.1.creatorSalt': hostSalt, 'roundChoices.1.creatorRevealedAt': serverTimestamp() }));
+await deny('an outsider committing', () => updateDoc(room(OUTSIDER, '100001'), { 'roundChoices.1.joinerCommit': commitOf('paper', guestSalt) }));
+await allow('guest commits a hidden move', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerCommit': commitOf('scissors', guestSalt) }));
+await deny('settling before both moves are revealed', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await deny('guest revealing a different move than committed (changing their mind)', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerChoice': 'paper', 'roundChoices.1.joinerSalt': guestSalt, 'roundChoices.1.joinerRevealedAt': serverTimestamp() }));
+await deny('a reveal with the wrong secret', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerChoice': 'scissors', 'roundChoices.1.joinerSalt': secret(), 'roundChoices.1.joinerRevealedAt': serverTimestamp() }));
+await deny('a reveal with a back-dated time', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerChoice': 'scissors', 'roundChoices.1.joinerSalt': guestSalt, 'roundChoices.1.joinerRevealedAt': ago(60) }));
+await deny('host revealing on the guest\'s behalf', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.joinerChoice': 'scissors', 'roundChoices.1.joinerSalt': guestSalt, 'roundChoices.1.joinerRevealedAt': serverTimestamp() }));
+await allow('host reveals the committed move', () => updateDoc(room(HOST, '100001'), { 'roundChoices.1.creatorChoice': 'rock', 'roundChoices.1.creatorSalt': hostSalt, 'roundChoices.1.creatorRevealedAt': serverTimestamp() }));
+await allow('guest reveals the committed move', () => updateDoc(room(GUEST, '100001'), { 'roundChoices.1.joinerChoice': 'scissors', 'roundChoices.1.joinerSalt': guestSalt, 'roundChoices.1.joinerRevealedAt': serverTimestamp() }));
+await deny('guest claiming a win the moves do not give (scissors vs rock)', () => updateDoc(room(GUEST, '100001'), { 'roundWinners.1': 'joiner', 'creator.score': 0, 'joiner.score': 1, status: 'playing', currentRound: 2 }));
+await deny('host awarding themselves two points', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'finished', currentRound: 1 }));
+await deny('settling but skipping a round number', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 3 }));
+await deny('host renaming the guest while settling', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, 'joiner.username': 'LOSER', status: 'playing', currentRound: 2 }));
+await allow('either player settles the round correctly (rock beats scissors)', () => updateDoc(room(GUEST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await deny('settling the same round twice', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'finished', currentRound: 2 }));
+
+// ---------------------------------------------------------------- direct tampering
+await deny('host editing the guest\'s score', () => updateDoc(room(HOST, '100001'), { 'joiner.score': 0, 'creator.score': 2 }));
+await deny('a player simply declaring the match finished', () => updateDoc(room(GUEST, '100001'), { status: 'finished' }));
+await deny('changing the match length mid-game', () => updateDoc(room(HOST, '100001'), { maxRounds: 5 }));
+
+// ---------------------------------------------------------------- draws are replayed; the final round finishes the match
+const drawSalt1 = secret(), drawSalt2 = secret();
+await seed('100010', playingRoom('100010', { currentRound: 2, creator: { ...player(HOST, 'H'), score: 1 },
+  roundWinners: { '1': 'creator' },
+  roundChoices: { '2': { creatorCommit: commitOf('paper', drawSalt1), joinerCommit: commitOf('paper', drawSalt2), creatorChoice: 'paper', creatorSalt: drawSalt1, creatorRevealedAt: ago(2), joinerChoice: 'paper', joinerSalt: drawSalt2, joinerRevealedAt: ago(1) } } }));
+await deny('ending the match on a drawn round', () => updateDoc(room(HOST, '100010'), { 'roundWinners.2': 'draw', 'creator.score': 1, 'joiner.score': 0, status: 'finished', currentRound: 2 }));
+await allow('a drawn round is recorded and replayed', () => updateDoc(room(HOST, '100010'), { 'roundWinners.2': 'draw', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 3 }));
+const s1 = secret(), s2 = secret();
+await seed('100011', playingRoom('100011', { currentRound: 3, creator: { ...player(HOST, 'H'), score: 1 }, roundWinners: { '1': 'creator', '2': 'draw' },
+  roundChoices: { '3': { creatorCommit: commitOf('paper', s1), joinerCommit: commitOf('rock', s2), creatorChoice: 'paper', creatorSalt: s1, creatorRevealedAt: ago(2), joinerChoice: 'rock', joinerSalt: s2, joinerRevealedAt: ago(1) } } }));
+await deny('not finishing the match when the host reaches 2 wins', () => updateDoc(room(GUEST, '100011'), { 'roundWinners.3': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'playing', currentRound: 4 }));
+await allow('the winning round finishes a best-of-3', () => updateDoc(room(GUEST, '100011'), { 'roundWinners.3': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'finished', currentRound: 3 }));
+
+// ---------------------------------------------------------------- stalling: forfeit after 20 s
+const f1 = secret();
+await seed('100020', playingRoom('100020', { roundChoices: { '1': { creatorCommit: commitOf('rock', f1), joinerCommit: commitOf('paper', secret()), creatorChoice: 'rock', creatorSalt: f1, creatorRevealedAt: ago(5) } } }));
+await deny('claiming a forfeit after only 5 seconds', () => updateDoc(room(HOST, '100020'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await seed('100021', playingRoom('100021', { roundChoices: { '1': { creatorCommit: commitOf('rock', f1), joinerCommit: commitOf('paper', secret()), creatorChoice: 'rock', creatorSalt: f1, creatorRevealedAt: ago(25) } } }));
+await deny('the staller claiming the forfeit', () => updateDoc(room(GUEST, '100021'), { 'roundWinners.1': 'joiner', 'creator.score': 0, 'joiner.score': 1, status: 'playing', currentRound: 2 }));
+await allow('the revealed player wins the round when the other stalls 20 s', () => updateDoc(room(HOST, '100021'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+
+// ---------------------------------------------------------------- heartbeat and disconnects
+await seed('100030', playingRoom('100030', { presence: { [GUEST]: { seenAt: ago(2), active: true } } }));
+await allow('a heartbeat updating your own presence', () => updateDoc(room(HOST, '100030'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true } }));
+await deny('a heartbeat with a phone-made time', () => updateDoc(room(HOST, '100030'), { [`presence.${HOST}`]: { seenAt: later(1), active: true } }));
+await deny('writing the opponent\'s presence', () => updateDoc(room(HOST, '100030'), { [`presence.${GUEST}`]: { seenAt: serverTimestamp(), active: false } }));
+await deny('reporting an opponent who is still online as disconnected', () => updateDoc(room(HOST, '100030'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, disconnect: { uid: GUEST, since: serverTimestamp() } }));
+await seed('100031', playingRoom('100031', { presence: { [GUEST]: { seenAt: ago(20), active: true } } }));
+await allow('reporting an opponent silent for 15+ s', () => updateDoc(room(HOST, '100031'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, disconnect: { uid: GUEST, since: serverTimestamp() } }));
+await deny('ending the match before the 30 s reconnect window', () => updateDoc(room(HOST, '100031'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, status: 'finished', endedReason: 'disconnect' }));
+await deny('moving on while the opponent is marked disconnected', () => updateDoc(room(HOST, '100031'), { 'roundChoices.1.creatorCommit': commitOf('rock', secret()) }));
+await allow('the returning player clears their own disconnect', () => updateDoc(room(GUEST, '100031'), { [`presence.${GUEST}`]: { seenAt: serverTimestamp(), active: true }, disconnect: null }));
+await seed('100032', playingRoom('100032', { presence: { [GUEST]: { seenAt: ago(60), active: true } }, disconnect: { uid: GUEST, since: ago(31) } }));
+await deny('the disconnected player ending the match themselves', () => updateDoc(room(GUEST, '100032'), { [`presence.${GUEST}`]: { seenAt: serverTimestamp(), active: false }, status: 'finished', endedReason: 'disconnect' }));
+await allow('ending the match after 30 s without a return', () => updateDoc(room(HOST, '100032'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, status: 'finished', endedReason: 'disconnect' }));
+
+// ---------------------------------------------------------------- quitting
+await seed('100040', playingRoom('100040'));
+await deny('quitting on the opponent\'s behalf', () => updateDoc(room(HOST, '100040'), { 'exits.joinerExited': true, status: 'finished', endedReason: 'left' }));
+await allow('quitting a match', () => updateDoc(room(GUEST, '100040'), { 'exits.joinerExited': true, status: 'finished', endedReason: 'left' }));
+
+// ---------------------------------------------------------------- rematch
+const finished = code => playingRoom(code, { status: 'finished', creator: { ...player(HOST, 'H'), score: 2 }, roundWinners: { '1': 'creator', '2': 'creator' }, currentRound: 2, rematch: null });
+await seed('100050', finished('100050'));
+await deny('an outsider requesting a rematch', () => updateDoc(room(OUTSIDER, '100050'), { rematch: { requestedBy: OUTSIDER } }));
+await allow('guest requests a rematch', () => updateDoc(room(GUEST, '100050'), { rematch: { requestedBy: GUEST } }));
+await deny('host overwriting a pending request', () => updateDoc(room(HOST, '100050'), { rematch: { requestedBy: HOST } }));
+await deny('the requester accepting their own request', () => updateDoc(room(GUEST, '100050'), { status: 'playing', currentRound: 1, 'creator.score': 0, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null }));
+await deny('accepting a rematch but keeping the old score', () => updateDoc(room(HOST, '100050'), { status: 'playing', currentRound: 1, 'creator.score': 2, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null }));
+await allow('host accepts: a fresh match starts', () => updateDoc(room(HOST, '100050'), { status: 'playing', currentRound: 1, 'creator.score': 0, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null }));
+await seed('100051', finished('100051'));
+await allow('guest requests again', () => updateDoc(room(GUEST, '100051'), { rematch: { requestedBy: GUEST } }));
+await deny('the requester "denying" on the host\'s behalf', () => updateDoc(room(GUEST, '100051'), { 'rematch.deniedBy': HOST }));
+await allow('host denies', () => updateDoc(room(HOST, '100051'), { 'rematch.deniedBy': HOST }));
+await allow('a new request after a denial', () => updateDoc(room(HOST, '100051'), { rematch: { requestedBy: HOST } }));
+await seed('100052', { ...finished('100052'), rematch: { requestedBy: GUEST }, exits: { creatorExited: false, joinerExited: true } });
+await deny('accepting after the requester went home (no ghost match)', () => updateDoc(room(HOST, '100052'), { status: 'playing', currentRound: 1, 'creator.score': 0, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null }));
+
+// ---------------------------------------------------------------- leaving and deleting
+await seed('100060', finished('100060'));
+await allow('leaving a finished match', () => updateDoc(room(GUEST, '100060'), { 'exits.joinerExited': true }));
+await deny('guest deleting while the host is still on the result screen', () => deleteDoc(room(GUEST, '100060')));
+await allow('host leaves the finished match too', () => updateDoc(room(HOST, '100060'), { 'exits.creatorExited': true }));
+await seed('100061', { ...finished('100061'), exits: { creatorExited: true, joinerExited: false } });
+await allow('the last player out deletes the finished room', () => deleteDoc(room(GUEST, '100061')));
+await seed('100062', playingRoom('100062'));
+await deny('guest deleting a live match', () => deleteDoc(room(GUEST, '100062')));
+await allow('host closing their room', () => deleteDoc(room(HOST, '100062')));
+
+// ---------------------------------------------------------------- profiles
+const profile = (over = {}) => ({ username: 'HOSTY', gender: 'female', winStreak: 3, updatedAt: serverTimestamp(), ...over });
+await allow('saving your own profile', () => setDoc(doc(db(HOST), 'profiles', HOST), profile()));
+await allow('reading your own profile', () => getDoc(doc(db(HOST), 'profiles', HOST)));
+await deny('reading someone else\'s profile', () => getDoc(doc(db(GUEST), 'profiles', HOST)));
+await deny('writing someone else\'s profile', () => setDoc(doc(db(GUEST), 'profiles', HOST), profile({ winStreak: 0 })));
+await deny('a negative streak', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ winStreak: -1 })));
+await deny('an unknown avatar', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ gender: 'robot' })));
+await deny('extra fields on a profile', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ admin: true })));
+await deny('a phone-made update time', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ updatedAt: Timestamp.now() })));
+await allow('deleting your own profile', () => deleteDoc(doc(db(HOST), 'profiles', HOST)));
+
+await env.cleanup();
+console.log(`\n${n - failures}/${n} rules checks passed`);
+process.exit(failures ? 1 : 0);

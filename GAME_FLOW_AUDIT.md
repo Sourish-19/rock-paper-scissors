@@ -342,17 +342,17 @@ No artwork, references, animations, typography, Firebase config or share-menu de
 
 - [x] Draw-rule decision implemented (draws are replayed).
 - [x] Username rules published (confirmed by a live sign-up).
-- [ ] Firestore rules: per-field validation, no room listing, seat-takeover limited to `joiner` + `status`.
-- [ ] Hidden moves (commit–reveal or Cloud Function settlement).
-- [ ] Rules deployed and confirmed in the console (rooms + usernames).
+- [x] Firestore rules: strict room state machine (per-field, per-seat), no room listing, seat take-over limited to `joiner` + `status`. 84 emulator tests: `npm run test:rules`.
+- [x] Hidden moves: commit-reveal (sha256 of move + secret) verified by the rules with `hashing.sha256`; results and scores must follow from the revealed moves; a stalled reveal forfeits after 20 s. No Cloud Functions / Blaze plan needed.
+- [ ] Rules deployed and confirmed in the console (rooms + usernames + profiles). **Publish `firestore.rules` together with the new app build:** older app versions cannot play online under the new rules.
 - [x] In-app account deletion (also releases the username): Settings → Delete account, password re-check (Google popup on web). Tested live on Firebase.
-- [ ] Profile (gender, streak) stored in Firestore.
-- [ ] Room TTL or cleanup.
+- [x] Profile (avatar, streak) stored in `profiles/{uid}`, restored on a new phone, deleted with the account.
+- [x] Room cleanup: the last player out deletes a finished room; every room carries `expireAt` (+24 h). **Enable the TTL policy** in Firebase console → Firestore → TTL: collection group `rooms`, field `expireAt`.
 - [x] `app.json`: name "Rock Paper Scissors", scheme `rockpaperscissors`, `ios.bundleIdentifier` `com.sou19.rockpaperscissors`, icons and splash from `assets/logo`. Slug kept as `temp_project` (it is tied to the EAS project).
 - [x] Android permissions trimmed (microphone, foreground service, photo access, overlay blocked; music no longer plays in the background); iOS microphone prompt removed and photo text corrected.
 - [x] iOS swipe-back disabled on game and result screens.
 - [x] Removed `/explore`, `/connection-preview`, the Expo starter components and the unused Supabase packages.
-- [ ] Privacy policy URL, plus the store data-safety / privacy forms (email, username, gameplay data).
+- [ ] Privacy policy: drafted at `docs/privacy-policy.html`. **Add the contact email**, turn on GitHub Pages (Settings → Pages → `main` / `docs`), then put the URL in the store data-safety / privacy forms.
 - [ ] Sound effects wired (§11) once supplied; pause toggle remembers its level.
 - [ ] Device pass on Android and iOS: safe areas, keyboard, audio in background, live Bo3/Bo5, reconnect, Save/More/app-targeted share.
 - [ ] (Later) Native Google sign-in.

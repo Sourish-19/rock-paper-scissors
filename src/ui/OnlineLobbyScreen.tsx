@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { onAuthStateChanged } from 'firebase/auth';
-import { onSnapshot, runTransaction } from 'firebase/firestore';
+import { onSnapshot, runTransaction, Timestamp } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, BackButton, box, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, focusAtEnd, Enter } from './primitives';
@@ -11,6 +11,9 @@ import { ShareSheet } from './ShareSheet';
 import { roomRef, startRoomMatch, type Player, type Room } from './online';
 import { useAndroidBack } from './useAndroidBack';
 import { captureScreen } from './capture';
+
+/** Rooms carry an expiry; Firestore's TTL policy on rooms.expireAt deletes abandoned ones after a day. */
+const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export default function OnlineLobbyScreen() {
   const router = useRouter();
@@ -55,7 +58,7 @@ export default function OnlineLobbyScreen() {
         const candidate=String(Math.floor(100000+Math.random()*900000));
         const success=await runTransaction(db,async t=>{
           const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
-          const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0};
+          const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:Timestamp.fromMillis(Date.now()+ROOM_LIFETIME_MS)};
           t.set(ref,data);return true;
         });
         if(success)created=candidate;
@@ -102,7 +105,7 @@ export default function OnlineLobbyScreen() {
       const current=snapshot.data() as Room;
       const host=current.creator.uid===uid;
       if(!host&&current.joiner?.uid!==uid)return;
-      if(current.status==='playing')transaction.update(ref,{[`exits.${host?'creatorExited':'joinerExited'}`]:true,status:'finished'});
+      if(current.status==='playing')transaction.update(ref,{[`exits.${host?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'});
       else if(host)transaction.delete(ref);
       else transaction.update(ref,{joiner:null,status:'waiting'});
     });}

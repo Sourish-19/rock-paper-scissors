@@ -1,14 +1,17 @@
 import { doc, runTransaction, serverTimestamp, type DocumentReference } from 'firebase/firestore';
 import { connectionDecision, type Disconnect, type Presence, type ServerTime } from './connectionPolicy';
+import { createMoveSecret, forgetMoveSecret, loadMoveSecret } from './moveSecret';
 import { db } from '@/lib/firebase';
 import type { Choice, UserProfile } from '@/store/gameStore';
 
 export type Move = NonNullable<Choice>;
 export type Player = UserProfile & { uid: string; score: number };
+export type Seat = 'creator' | 'joiner';
 export type Room = {
   roomId: string; status: 'waiting' | 'ready' | 'playing' | 'finished'; maxRounds: number;
   currentRound: number; creator: Player; joiner: Player | null; createdAt: number; matchId?: number;
-  roundChoices: Record<string, { creatorChoice?: Move; joinerChoice?: Move }>;
+  /** Per round: each player's commitment sha256("<move>:<salt>"), then (after both commit) the move and salt. */
+  roundChoices: Record<string, Partial<Record<`${Seat}Commit` | `${Seat}Salt`, string> & Record<`${Seat}Choice`, Move> & Record<`${Seat}RevealedAt`, ServerTime>>>;
   roundWinners: Record<string, 'creator' | 'joiner' | 'draw'>;
   exits: { creatorExited: boolean; joinerExited: boolean };
   rematch?: { requestedBy: string; deniedBy?: string } | null;
@@ -16,6 +19,8 @@ export type Room = {
   presence?:Record<string,Presence>;
   disconnect?:Disconnect|null;
   endedReason?:'disconnect'|'left'|null;
+  /** When Firestore's TTL policy may delete the room (set at creation). */
+  expireAt?:ServerTime;
 };
 export const winner = (a: Move, b: Move) => a === b ? 'draw' : (a === 'rock' && b === 'scissors') || (a === 'paper' && b === 'rock') || (a === 'scissors' && b === 'paper') ? 'creator' : 'joiner';
 export const roomRef = (code: string): DocumentReference => doc(db,'rooms',code);
@@ -72,6 +77,8 @@ export async function leaveFinishedRoom(code:string,uid:string) {
     if(!seat)return;
     // A rematch accepted at the same moment ends as "left", like quitting from the match itself.
     if(room.status==='playing')transaction.update(ref,{[`exits.${seat}`]:true,status:'finished',endedReason:'left'});
+    // The last player out removes the finished room, so rooms do not pile up (the rest expire through TTL).
+    else if(seat==='creatorExited'?room.exits.joinerExited:room.exits.creatorExited)transaction.delete(ref);
     else transaction.update(ref,{[`exits.${seat}`]:true});
   });
 }
@@ -86,21 +93,57 @@ export async function heartbeatRoom(code:string,uid:string,matchId:number,active
     if(!room.startedAt)patch.startedAt=serverTimestamp();
     // An acknowledged heartbeat on the next tick gives a server-derived time for deadline decisions.
     const decision=connectionDecision(room,uid);
-    if(decision==='end'){patch.status='finished';patch.endedReason='disconnect';}
-    else if(decision==='clear')patch.disconnect=null;
+    // The rules accept an end only from the player who stayed, and a clear only while the app is in front.
+    if(decision==='end'&&room.disconnect?.uid!==uid){patch.status='finished';patch.endedReason='disconnect';}
+    else if(decision==='clear'&&active)patch.disconnect=null;
     else if(decision==='start'&&active)patch.disconnect={uid:room.creator.uid===uid?room.joiner.uid:room.creator.uid,since:serverTimestamp()};
     transaction.update(ref,patch);
   },{maxAttempts:2});
 }
 
+const seatOf=(room:Room,uid:string):Seat|null=>room.creator.uid===uid?'creator':room.joiner?.uid===uid?'joiner':null;
+
+/** Commits a hidden move: only sha256("<move>:<secret>") goes into the room until both players have chosen. */
 export async function submitOnlineMove(code:string,uid:string,matchId:number,round:number,move:Move) {
+  const {commit}=await createMoveSecret(code,matchId,round,move);
   return runTransaction(db,async transaction=>{
     const ref=roomRef(code),snapshot=await transaction.get(ref);
     if(!snapshot.exists())return false;
     const room=snapshot.data() as Room;
-    const role=room.creator.uid===uid?'creator':room.joiner?.uid===uid?'joiner':null;
-    if(!role||room.status!=='playing'||room.disconnect||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundChoices[round]?.[`${role}Choice`])return false;
-    transaction.update(ref,{[`roundChoices.${round}.${role}Choice`]:move});
+    const seat=seatOf(room,uid);
+    if(!seat||room.status!=='playing'||room.disconnect||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundChoices[round]?.[`${seat}Commit`])return false;
+    transaction.update(ref,{[`roundChoices.${round}.${seat}Commit`]:commit});
     return true;
   },{maxAttempts:2});
+}
+
+/** Once both players have committed, writes this player's move and secret; the rules check them against the commitment. */
+export async function revealOnlineMove(code:string,uid:string,matchId:number,round:number) {
+  const secret=await loadMoveSecret(code,matchId,round);
+  if(!secret)return false;
+  const revealed=await runTransaction(db,async transaction=>{
+    const ref=roomRef(code),snapshot=await transaction.get(ref);
+    if(!snapshot.exists())return false;
+    const room=snapshot.data() as Room;
+    const seat=seatOf(room,uid),r=room.roundChoices[round];
+    if(!seat||room.status!=='playing'||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundWinners[round]||!r?.creatorCommit||!r.joinerCommit||r[`${seat}Choice`])return false;
+    transaction.update(ref,{[`roundChoices.${round}.${seat}Choice`]:secret.move,[`roundChoices.${round}.${seat}Salt`]:secret.salt,[`roundChoices.${round}.${seat}RevealedAt`]:serverTimestamp()});
+    return true;
+  },{maxAttempts:2});
+  if(revealed)void forgetMoveSecret(code,matchId,round);
+  return revealed;
+}
+
+/** The opponent saw this player's reveal and has not revealed theirs for 20 s: this player takes the round. */
+export async function claimForfeit(code:string,uid:string,matchId:number,round:number) {
+  await runTransaction(db,async transaction=>{
+    const ref=roomRef(code),snapshot=await transaction.get(ref);
+    if(!snapshot.exists())return;
+    const room=snapshot.data() as Room;
+    const seat=seatOf(room,uid),other:Seat=seat==='creator'?'joiner':'creator',r=room.roundChoices[round];
+    if(!seat||!room.joiner||room.status!=='playing'||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundWinners[round]||!r?.[`${seat}Choice`]||!r[`${other}Commit`]||r[`${other}Choice`])return;
+    const creatorScore=room.creator.score+(seat==='creator'?1:0),joinerScore=room.joiner.score+(seat==='joiner'?1:0);
+    const target=Math.ceil(room.maxRounds/2),finished=creatorScore>=target||joinerScore>=target;
+    transaction.update(ref,{[`roundWinners.${round}`]:seat,'creator.score':creatorScore,'joiner.score':joinerScore,status:finished?'finished':'playing',currentRound:finished?round:round+1});
+  });
 }

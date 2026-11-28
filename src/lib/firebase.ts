@@ -1,7 +1,7 @@
 import { initializeApp, getApp, getApps } from 'firebase/app';
 // @ts-ignore
-import { initializeAuth, getReactNativePersistence, getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { initializeAuth, getReactNativePersistence, getAuth, connectAuthEmulator } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
@@ -32,5 +32,13 @@ if (Platform.OS === 'web') {
 }
 
 const db = getFirestore(app);
+
+// Local testing only: EXPO_PUBLIC_FIREBASE_EMULATOR=127.0.0.1 points the app at the Auth and Firestore emulators
+// (firebase.json), so test accounts and rooms never touch the live project. Unset in every real build.
+const emulatorHost = process.env.EXPO_PUBLIC_FIREBASE_EMULATOR;
+if (emulatorHost) {
+  connectAuthEmulator(auth, `http://${emulatorHost}:9099`, { disableWarnings: true });
+  connectFirestoreEmulator(db, emulatorHost, 8080);
+}
 
 export { auth, db };
