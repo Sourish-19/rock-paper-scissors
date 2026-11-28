@@ -97,7 +97,8 @@
           ],
           "enableBase64ShareAndroid": false
         }
-      ]
+      ],
+      "expo-build-properties"
     ],
     "experiments": {
       "typedRoutes": true,
