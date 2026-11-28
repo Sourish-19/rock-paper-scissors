@@ -47,3 +47,9 @@ example
 
 # Local Chrome profile used for UI screenshot automation
 .ui-reconstruction/chrome/
+
+# Local-only test artefacts: Chrome profiles (may hold cookies), downloaded Android tools, APKs and test captures
+.ui-reconstruction/*-chrome/
+.ui-reconstruction/sharing-verify/
+.ui-reconstruction/sharing-tests/
+.ui-reconstruction/android-tools/

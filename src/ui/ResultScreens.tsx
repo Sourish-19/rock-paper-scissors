@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { BackHandler, Image, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { onSnapshot, runTransaction, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
@@ -7,8 +7,12 @@ import { useGameStore } from '@/store/gameStore';
 import { AnchorBottom, Art, ArtButton, BackButton, Dimmer, GameCanvas, HeaderDecor, Label, box, Enter } from './primitives';
 import { BackCloud, BurstSprite, FrontCloud, useBurst } from './motion';
 import { ShareSheet } from './ShareSheet';
-import type { Artwork } from './artwork';
-import { acceptRematch, roomRef, type Room } from './online';
+import { captureScreen, releaseImage, type CaptureDetails } from './capture';
+import { useResultCapture } from './useResultCapture';
+import { artwork, type Artwork } from './artwork';
+import { localSource } from './preload';
+import { acceptRematch, leaveFinishedRoom, roomRef, type Room } from './online';
+import { useAndroidBack } from './useAndroidBack';
 
 type Outcome = 'win' | 'lose' | 'draw';
 const folders = { win: 'victory_screen_solo_match', lose: 'defeat_screen_solo_match', draw: 'draw_screen_solo_match' } as const;
@@ -89,7 +93,7 @@ const soloDecor = {
   draw: { rockX: 45, rockY: 10, paperX: 268, paperY: 48, scissorsX: 139, scissorsY: 87 },
 } as const;
 
-export function ResultComposition({ outcome, online = false, post = false, sharing = false, onNext, onRematch, onHome, onShare }: { outcome: Outcome; online?: boolean; post?: boolean; sharing?: boolean; onNext?: () => void; onRematch?: () => void; onHome?: () => void; onShare?: () => void }) {
+export function ResultComposition({ outcome, online = false, post = false, sharing = false, onNext, onRematch, onHome, onShare, shareControlRef }: { outcome: Outcome; online?: boolean; post?: boolean; sharing?: boolean; onNext?: () => void; onRematch?: () => void; onHome?: () => void; onShare?: () => void; shareControlRef?: React.RefObject<View | null> }) {
   const { matchState,winStreak } = useGameStore();
   const folder = online ? onlineFolder : folders[outcome];
   const width = outcome === 'win' ? 288 : outcome === 'lose' ? 248 : 168;
@@ -106,12 +110,21 @@ export function ResultComposition({ outcome, online = false, post = false, shari
       <Label x={79} y={265} w={140} size={20} align="left" outline={2.5}>STREAK</Label>
       <Label x={218.5} y={265} w={20} size={20} outline={2.5}>:</Label>
       <Label x={199} y={266} w={120} size={20} align="right" color="#ffd600" outline={2.5}>{winStreak}</Label>
-      {onShare && <ArtButton asset={asset(folder,'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" onPress={onShare!}>
+      {onShare && <View ref={shareControlRef} collapsable={false} testID="result-share-control" pointerEvents="box-none" style={box(0,0,393,852)}><ArtButton asset={asset(folder,'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" onPress={onShare!}>
         <Label x={0} y={11.5} w={100} size={13} outline={2}>SHARE</Label>
-      </ArtButton>}
+      </ArtButton></View>}
     </Enter>}
     {online ? <OnlineArtwork /> : <SoloArtwork outcome={outcome} sharing={sharing} />}
-    {!post && !sharing && !online && <ArtButton asset={asset(folder,'next_button')} x={320} y={779} w={46} accessibilityLabel="Next" onPress={onNext!} />}
+    {!post && !sharing && !online && onNext && <ArtButton asset={asset(folder,'next_button')} x={320} y={779} w={46} accessibilityLabel="Next" onPress={onNext!} />}
+  </>;
+}
+
+function ResultControls({outcome,post,onShare,onNext,capturing}: {outcome:Outcome;post:boolean;onShare:()=>void;onNext:()=>void;capturing:boolean}) {
+  return <>
+    {!post && <ArtButton asset={asset(folders[outcome],'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" disabled={capturing} dimDisabled={false} onPress={onShare}>
+      <Label x={0} y={11.5} w={100} size={13} outline={2}>SHARE</Label>
+    </ArtButton>}
+    {!post && <ArtButton asset={asset(folders[outcome],'next_button')} x={320} y={779} w={46} accessibilityLabel="Next" disabled={capturing} onPress={onNext} />}
   </>;
 }
 
@@ -119,22 +132,24 @@ export function SoloResultScreen({ outcome }: { outcome: Outcome }) {
   const router = useRouter();
   const [post,setPost] = useState(false);
   const resetScore = useGameStore(s => s.resetScore);
-  return <GameCanvas><ResultComposition outcome={outcome} post={post} onNext={() => setPost(true)} onRematch={() => { resetScore(); router.replace('/game'); }} onHome={() => router.dismissTo('/home')} onShare={() => router.push({ pathname:'/share',params:{outcome} })} /></GameCanvas>;
+  const capture = useResultCapture(outcome);
+  useAndroidBack(()=>{if(capture.opened)capture.close();else router.dismissTo('/home');});
+  return <GameCanvas captureRef={capture.ref} overlay={<><ResultControls outcome={outcome} post={post} onShare={capture.capture} onNext={() => setPost(true)} capturing={capture.capturing} />{capture.opened && capture.details && <ResultShareContent shareImage={capture.image} shareDetails={capture.details} onClose={capture.close} />}</>}><ResultComposition outcome={outcome} post={post} onRematch={() => { resetScore(); router.replace('/game'); }} onHome={() => router.dismissTo('/home')} /></GameCanvas>;
 }
 
 export function OnlineResultScreen() {
   const router = useRouter();
   const result = useGameStore(s => s.onlineResult);
+  const capture = useResultCapture(result?.outcome ?? 'draw');
   const [post,setPost] = useState(false);
   const [room,setRoom] = useState<Room | null>(null);
   const [message,setMessage] = useState('');
   const [busy,setBusy] = useState(false);
-  // The online result design has no Next control, so the rematch/home choices follow automatically.
-  useEffect(() => {
-    if (post) return;
-    const timer = setTimeout(() => setPost(true), 4000);
-    return () => clearTimeout(timer);
-  }, [post]);
+  const leaveResult = () => {
+    if(result)void leaveFinishedRoom(result.roomId,result.myUid).catch(()=>{});
+    router.dismissTo('/home');
+  };
+  useAndroidBack(()=>{if(capture.opened)capture.close();else leaveResult();});
   useEffect(() => {
     if (!result) return;
     return onSnapshot(roomRef(result.roomId),snapshot => {
@@ -154,11 +169,13 @@ export function OnlineResultScreen() {
     if (data.rematch && !data.rematch.deniedBy) return;
     transaction.update(ref,{rematch:{requestedBy:result.myUid}});
   }));
-  const incoming = room?.rematch && !room.rematch.deniedBy && room.rematch.requestedBy !== result.myUid;
-  return <GameCanvas>
-    <ResultComposition outcome={result.outcome} online post={post} onNext={() => setPost(true)} onRematch={request} onHome={() => { void action(async () => { await updateDoc(roomRef(result.roomId),{[`exits.${room?.creator.uid===result.myUid?'creatorExited':'joinerExited'}`]:true}); router.dismissTo('/home'); }); }} onShare={() => router.push({pathname:'/share',params:{outcome:result.outcome,online:'1'}})} />
-    {room?.rematch?.requestedBy===result.myUid && !room.rematch.deniedBy && <Label x={20} y={350} w={353} size={10}>WAITING FOR YOUR FRIEND...</Label>}
-    {(message || room?.rematch?.deniedBy) && <Label x={15} y={370} w={363} size={10}>{message || 'REMATCH DECLINED'}</Label>}
+  // Once either player has gone home, a pending request can no longer be accepted.
+  const friendLeft = !!room && (room.exits.creatorExited || room.exits.joinerExited);
+  const incoming = !friendLeft && room?.rematch && !room.rematch.deniedBy && room.rematch.requestedBy !== result.myUid;
+  return <GameCanvas captureRef={capture.ref} overlay={<><ResultControls outcome={result.outcome} post={post || !!incoming} onShare={capture.capture} onNext={() => setPost(true)} capturing={capture.capturing} />{capture.opened && capture.details && <ResultShareContent shareImage={capture.image} shareDetails={capture.details} onClose={capture.close} />}</>}>
+    <ResultComposition outcome={result.outcome} online post={post} onRematch={request} onHome={leaveResult} />
+    {!friendLeft && room?.rematch?.requestedBy===result.myUid && !room.rematch.deniedBy && <Label x={20} y={350} w={353} size={10}>WAITING FOR YOUR FRIEND...</Label>}
+    {(message || friendLeft || room?.rematch?.deniedBy) && <Label x={15} y={370} w={363} size={10}>{message || (friendLeft ? 'YOUR FRIEND HAS LEFT' : 'REMATCH DECLINED')}</Label>}
     {incoming && <><Dimmer /><Enter from="scale"><Art asset={asset(onlineFolder,'rematch_request')} x={15.5} y={257} w={362} />
       <View style={[box(36,318,321,64),{backgroundColor:'#ffd600'}]} />
       <Label x={26} y={325.5} w={341} h={52} size={Math.min(15.5, 330 / (result.opponent.username.length + 14))} outline={2} style={{lineHeight:24}}>{`${result.opponent.username.toUpperCase()} HAS REQUESTED\nFOR A REMATCH!`}</Label>
@@ -167,22 +184,55 @@ export function OnlineResultScreen() {
   </GameCanvas>;
 }
 
+function ResultShareContent({shareImage,shareDetails,onClose}: {shareImage:string | null;shareDetails:CaptureDetails;onClose:()=>void}) {
+  const valid=!!shareImage;
+  useEffect(() => {
+    const subscription=BackHandler.addEventListener('hardwareBackPress',()=>{onClose();return true;});
+    return () => subscription.remove();
+  },[onClose]);
+  const [broken,setBroken] = useState(false);
+  const frameRef = useRef<View>(null);
+  const [resultLoaded,setResultLoaded] = useState(false);
+  const [handLoaded,setHandLoaded] = useState(false);
+  const [framed,setFramed] = useState<string | null>(null);
+  const [frameError,setFrameError] = useState(false);
+  const [retry,setRetry] = useState(0);
+  useEffect(() => {
+    if (!valid || !resultLoaded || !handLoaded) return;
+    let disposed=false;
+    let uri:string | null=null;
+    // Both raster layers are decoded before capturing; the dialog/back button are siblings.
+    const timer=setTimeout(() => {
+      void captureScreen(frameRef).then(value => {
+        uri=value;
+        if(disposed) releaseImage(value); else setFramed(value);
+      }).catch(() => {if(!disposed)setFrameError(true);});
+    },100);
+    return () => {disposed=true;clearTimeout(timer);releaseImage(uri);};
+  },[valid,resultLoaded,handLoaded,retry]);
+  return <View pointerEvents="box-none" style={box(0,0,393,852)}>
+    {valid && <>
+    <View ref={frameRef} collapsable={false} testID="framed-result-capture" style={[box(0,0,393,852),{overflow:'hidden'}]}>
+    <Art asset="general/Sky.png" x={0} y={0} w={393} h={852} />
+    {valid && !broken ? <View pointerEvents="none" testID="result-image-preview" style={[box(28,60,343,754),{overflow:'hidden'}]}>
+      <Image source={{uri:shareImage!}} resizeMode="contain" fadeDuration={0} accessible accessibilityLabel="Captured match result" onLoad={() => setResultLoaded(true)} onError={() => setBroken(true)} style={{width:343,height:754}} />
+    </View> : null}
+    <Image source={localSource(artwork['share_screen/mobile_hand.png'].source as number)} fadeDuration={0} resizeMode="contain" onLoad={() => setHandLoaded(true)} onError={() => setBroken(true)} style={box(-1,14,395,395*3351/1580)} />
+    </View>
+    <BackButton onPress={onClose} />
+    </>}
+    <ShareSheet message={shareDetails.message} image={{uri:framed ?? '',filename:shareDetails.filename}} preparing={!framed} preparationError={frameError || broken} onRetry={() => {setFrameError(false);setRetry(n => n+1);}} onClose={onClose} />
+  </View>;
+}
+
+// A standalone route remains safe for direct links and previously captured sessions.
 export function ShareScreen() {
-  const router = useRouter();
-  const params = useLocalSearchParams<{outcome?: string; online?: string}>();
-  const outcome: Outcome = params.outcome==='lose' || params.outcome==='draw' ? params.outcome : 'win';
-  const { matchState,userProfile } = useGameStore();
-  const online = params.online === '1';
-  const [sheet,setSheet] = useState(false);
-  const shareText = `${userProfile.username}: ${names[outcome].toUpperCase()}! ${matchState.userScore}:${matchState.computerScore} in Rock Paper Scissors.`;
-  const share = () => setSheet(true);
-  return <GameCanvas>
-    {/* The live result page shown inside the phone, at the scale and origin measured from the share references. */}
-    <View style={[box(28,60,343,754),{overflow:'hidden'}]}><View style={{position:'absolute',left:online?-5:-3.5,top:online?0.5:3,width:393,height:852,transform:[{scale:0.882}],transformOrigin:'top left'}}><Art asset="general/Sky.png" x={0} y={0} w={393} h={852} /><ResultComposition outcome={outcome} online={online} sharing onShare={() => { void share(); }} /></View></View>
-    <Art asset="share_screen/mobile_hand.png" x={-1} y={14} w={395} />
-    <BackButton onPress={() => router.canGoBack() ? router.back() : router.replace('/home')} />
-    {/* Tap target for the SHARE pill drawn inside the scaled preview: the preview's origin plus the pill at 0.882 scale. */}
-    <Pressable accessibilityRole="button" accessibilityLabel="Share match result" onPress={share} style={box(28 + (online ? -5 : -3.5) + 148 * 0.882, 60 + (online ? 0.5 : 3) + 322 * 0.882, 100 * 0.882, 43 * 0.882)} />
-    {sheet && <ShareSheet title="SHARE RESULT" message={shareText} onClose={() => setSheet(false)} />}
+  const router=useRouter();
+  const {captureId}=useLocalSearchParams<{captureId?:string}>();
+  const {shareImage,shareDetails}=useGameStore();
+  const back=()=>router.canGoBack()?router.back():router.replace('/home');
+  return <GameCanvas>{shareImage && shareDetails && shareDetails.id===captureId
+    ? <ResultShareContent shareImage={shareImage} shareDetails={shareDetails} onClose={back} />
+    : <><Label x={53} y={350} w={287} h={110} size={12}>OPEN A RESULT AND TAP SHARE.</Label><BackButton onPress={back} /></>}
   </GameCanvas>;
 }

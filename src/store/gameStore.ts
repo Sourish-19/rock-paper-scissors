@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { CaptureDetails } from '@/ui/capture';
 
 export type Choice = 'rock' | 'paper' | 'scissors' | null;
 export type GameResult = 'win' | 'lose' | 'draw' | null;
@@ -30,6 +33,9 @@ export interface OnlineMatchResult {
 }
 
 export interface GameStore {
+  profiles: Record<string, { userProfile: UserProfile; winStreak: number }>;
+  onboardingComplete: boolean;
+  completeOnboarding: () => void;
   userSession: any | null;
   userProfile: UserProfile;
   matchState: MatchState;
@@ -39,10 +45,13 @@ export interface GameStore {
   pendingRoomRounds: number | null;
   /** Screenshot of the result screen taken when Share was tapped (file URI on phones, data URI on web). */
   shareImage: string | null;
-  setShareImage: (uri: string | null) => void;
+  shareDetails: CaptureDetails | null;
+  setShareImage: (uri: string | null, details?: CaptureDetails) => void;
   setPendingRoomRounds: (rounds: number | null) => void;
   setOnlineResult: (result: OnlineMatchResult) => void;
   setUserSession: (session: any) => void;
+  /** After the account is deleted: sign out and drop that account's saved profile and streak from the phone. */
+  forgetAccount: (uid: string) => void;
   setUserProfile: (profile: UserProfile) => void;
   makeChoice: (choice: 'rock' | 'paper' | 'scissors') => void;
   resetMatch: () => void;
@@ -64,7 +73,10 @@ const initialMatchState: MatchState = {
   gameMode: 'single',
 };
 
-export const useGameStore = create<GameStore>((set) => ({
+export const useGameStore = create<GameStore>()(persist((set) => ({
+  profiles: {},
+  onboardingComplete: false,
+  completeOnboarding: () => set({onboardingComplete:true}),
   userSession: null,
   userProfile: { username: "PLAYER", crowns: 0, gender: 'male' },
   matchState: initialMatchState,
@@ -72,7 +84,8 @@ export const useGameStore = create<GameStore>((set) => ({
   onlineResult: null,
   pendingRoomRounds: null,
   shareImage: null,
-  setShareImage: (shareImage) => set({ shareImage }),
+  shareDetails: null,
+  setShareImage: (shareImage, details) => set({ shareImage, shareDetails: shareImage ? details ?? null : null }),
   setPendingRoomRounds: (pendingRoomRounds) => set({ pendingRoomRounds }),
   setOnlineResult: (onlineResult) => set((state) => ({
     onlineResult,
@@ -81,7 +94,18 @@ export const useGameStore = create<GameStore>((set) => ({
       : onlineResult.outcome === 'win' ? state.winStreak + 1 : onlineResult.outcome === 'lose' ? 0 : state.winStreak,
     matchState: { ...state.matchState, gameMode: 'multi', userScore: onlineResult.me.score, computerScore: onlineResult.opponent.score },
   })),
-  setUserSession: (session) => set({ userSession: session }),
+  setUserSession: (session) => set(state => {
+    if (state.userSession?.uid === session?.uid) return {userSession:session};
+    const profiles = {...state.profiles};
+    if (state.userSession?.uid) profiles[state.userSession.uid] = {userProfile:state.userProfile,winStreak:state.winStreak};
+    const saved = session?.uid ? profiles[session.uid] : undefined;
+    return {userSession:session,profiles,userProfile:saved?.userProfile ?? {username:'PLAYER',crowns:0,gender:'male'},winStreak:saved?.winStreak ?? 0,onlineResult:null,shareImage:null,shareDetails:null,matchState:initialMatchState};
+  }),
+  forgetAccount: (uid) => set(state => {
+    const profiles = {...state.profiles};
+    delete profiles[uid];
+    return {userSession:null,profiles,userProfile:{username:'PLAYER',crowns:0,gender:'male'},winStreak:0,onlineResult:null,shareImage:null,shareDetails:null,matchState:initialMatchState};
+  }),
   setUserProfile: (profile) => set({ userProfile: profile }),
   makeChoice: (userChoice) => set((state) => {
     const choices: ('rock' | 'paper' | 'scissors')[] = ['rock', 'paper', 'scissors'];
@@ -144,4 +168,12 @@ export const useGameStore = create<GameStore>((set) => ({
   })),
   incrementStreak: () => set((state) => ({ winStreak: state.winStreak + 1 })),
   resetStreak: () => set({ winStreak: 0 }),
+}), {
+  name:'rps-player-progress-v1',
+  skipHydration:true,
+  storage:createJSONStorage(()=>AsyncStorage),
+  partialize: state => ({
+    onboardingComplete:state.onboardingComplete,
+    profiles:state.userSession?.uid ? {...state.profiles,[state.userSession.uid]:{userProfile:state.userProfile,winStreak:state.winStreak}} : state.profiles,
+  }),
 }));

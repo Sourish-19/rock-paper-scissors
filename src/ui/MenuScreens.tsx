@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { signOut, updateProfile } from 'firebase/auth';
+import { deleteUser, EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, signOut, updateProfile } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
-import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, box, CANVAS, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, TextLink, focusAtEnd, Enter } from './primitives';
-import { reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, box, CANVAS, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
+import { releaseUsername, reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
 import { BackCloud, BurstSprite, DriftingCloud, FrontCloud, HomeIsland, HoveringIsland, useBurst } from './motion';
 
 export function LoadingScreen() {
@@ -32,10 +32,11 @@ export function LoadingScreen() {
 
 export function OnboardingScreen() {
   const router = useRouter();
+  const finish = () => { useGameStore.getState().completeOnboarding(); router.replace('/login'); };
   const [slide, setSlide] = useState(0);
   const titles = ['WELCOME TO\nROCK PAPER SCISSORS', 'CHALLENGE FRIENDS\nANYWHERE', 'WIN DUELS.\nBUILD YOUR STREAK.'];
   const copy = ['The classic game you love,\nnow online!', 'Create a room and share the code\nor join with a code from your friend.\nStart your duel instantly!', 'Keep winning to grow your streak\nand prove your skills!'];
-  return <GameCanvas background="onboarding_screen/Sky.png" statusBar="dark">
+  return <GameCanvas background="onboarding_screen/Sky.png" statusBar="dark" topFillColor="#fff">
     <Art asset="onboarding_screen/Exclude.png" x={0} y={0} w={393} />
     <DriftingCloud asset="general/cloud_2.png" x={-108} y={238} w={225} speed={25} />
     {/* Each onboarding slide's island and art slides in from the right. */}
@@ -65,8 +66,8 @@ export function OnboardingScreen() {
       <Label x={18} y={537} w={357} h={56} size={16} color="#ffda00" outline={2}>{titles[slide]}</Label>
       <Label x={20} y={605} w={353} h={70} size={8} outline={1} style={{ lineHeight: 17.5 }}>{copy[slide]}</Label>
     </Enter>
-    {slide > 0 && <TextLink title="Skip" x={20} y={789} w={62} size={12} underline={false} onPress={() => router.replace('/login')} />}
-    <ArtButton asset="onboarding_screen/next_button.png" x={320} y={779} w={46} accessibilityLabel={slide === 2 ? 'Get started' : 'Next slide'} onPress={() => slide === 2 ? router.replace('/login') : setSlide(slide+1)} />
+    {slide > 0 && <TextLink title="Skip" x={20} y={789} w={62} size={12} underline={false} onPress={finish} />}
+    <ArtButton asset="onboarding_screen/next_button.png" x={320} y={779} w={46} accessibilityLabel={slide === 2 ? 'Get started' : 'Next slide'} onPress={() => slide === 2 ? finish() : setSlide(slide+1)} />
   </GameCanvas>;
 }
 
@@ -181,7 +182,7 @@ export function GenderScreen() {
 
 export function SettingsScreen() {
   const router = useRouter();
-  const { userProfile, setUserProfile, setUserSession, resetStreak, resetScore } = useGameStore();
+  const { userProfile, setUserProfile } = useGameStore();
   const { soundVolume, musicVolume, setSoundVolume, setMusicVolume } = useMusic();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(userProfile.username);
@@ -246,10 +247,113 @@ export function SettingsScreen() {
       <ArtButton asset="settings_screen/minus_button.png" x={44} y={control.y+12} w={48} accessibilityLabel={`Decrease ${control.title.toLowerCase()}`} onPress={()=>control.setter(Math.max(0,control.value-1))} />
       <ArtButton asset="settings_screen/PLUS BUTTON.png" x={302} y={control.y+12} w={48} accessibilityLabel={`Increase ${control.title.toLowerCase()}`} onPress={()=>control.setter(Math.min(5,control.value+1))} />
     </View>)}
-    <ArtButton asset="settings_screen/log_out_button.png" x={112.5} y={640} w={168.25} title="LOG OUT" onPress={async()=>{ try { await signOut(auth); setUserSession(null); resetScore(); resetStreak(); router.dismissAll(); router.replace('/login'); } catch { router.push('/oops'); } }} />
+    <ArtButton asset="settings_screen/log_out_button.png" x={112.5} y={640} w={168.25} title="LOG OUT" onPress={()=>router.push('/logout')} />
+    {/* Required by the App Store and Google Play for apps that create accounts. */}
+    <TextLink title="Delete account" x={96.5} y={726} w={200} size={10} onPress={()=>router.push('/delete-account')} />
     {editing && <><Dimmer /><Enter from="scale">{profileRows}<Art asset="settings_screen/activr_state.png" x={293} y={0} w={100} /></Enter></>}
     <ArtButton asset="settings_screen/edit_button.png" x={320} y={26} w={46} accessibilityLabel={editing ? 'Save profile' : 'Edit profile'} onPress={save} />
     {nameDialog === 'taken' && <ArtworkDialog asset="authentiction_screen/username_taken.png" onClose={() => setNameDialog(null)} />}
     {nameDialog === 'invalid' && <ArtworkDialog asset="authentiction_screen/missing_info.png" title="USERNAME" body={'USE 3-12 LETTERS,\nNUMBERS OR _ ONLY.'} onClose={() => setNameDialog(null)} />}
+  </GameCanvas>;
+}
+
+export function LogoutScreen() {
+  const router = useRouter();
+  const { setUserSession, resetScore } = useGameStore();
+  const [busy, setBusy] = useState(false);
+  const signingOut = useRef(false);
+  const confirm = async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    setBusy(true);
+    try {
+      await signOut(auth);
+      setUserSession(null);
+      resetScore();
+      router.dismissAll();
+      router.replace('/login');
+    } catch {
+      signingOut.current = false;
+      setBusy(false);
+      router.push({ pathname: '/oops', params: { returnTo: '/logout' } });
+    }
+  };
+  return <GameCanvas background="settings_screen/Sky.png">
+    <BackCloud x={-108} y={120} />
+    <FrontCloud x={302} y={620} />
+    <Art asset="game_screen/exit_game_box.png" x={15.5} y={257} w={362} />
+    {/* Reuse the supplied frame and replace only its EXIT GAME lettering. */}
+    <View style={[box(88,273,220,29),{backgroundColor:'#d4040b'}]} />
+    <Label x={79} y={275} w={235} h={30} size={19} outline={2} shadow={false}>LOG OUT ?</Label>
+    <View style={[box(88,328,218,52),{backgroundColor:'#ffd600'}]} />
+    <Label x={58} y={333} w={277} h={42} size={16} outline={2} shadow={false}>{'ARE YOU SURE YOU\nWANT TO LOG OUT ?'}</Label>
+    <Art asset="settings_screen/Stone.png" x={14} y={205} w={74} />
+    <Art asset="settings_screen/Paper.png" x={335} y={319} w={49} />
+    <Art asset="settings_screen/Scissors.png" x={53} y={410} w={45} />
+    <ArtButton asset="game_screen/yes_exit_button.png" x={112.5} y={431} w={168.25} title="YES" accessibilityLabel="Yes, log out" disabled={busy} onPress={confirm} />
+    <ArtButton x={112.5} y={523} w={168.25} title="CANCEL" accessibilityLabel="Cancel logout" disabled={busy} onPress={()=>router.canGoBack()?router.back():router.replace('/settings')} />
+  </GameCanvas>;
+}
+
+/**
+ * Permanently deletes the signed-in account (store requirement). Firebase only deletes an account after a recent
+ * sign-in, so the player confirms with their password (or the Google popup on web). The username is freed first:
+ * once the account is gone, nobody may release its reservation any more.
+ */
+export function DeleteAccountScreen() {
+  const router = useRouter();
+  const user = auth.currentUser;
+  const usesPassword = !!user?.providerData.some((p: { providerId: string }) => p.providerId === 'password');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const deleting = useRef(false);
+  const cancel = () => router.canGoBack() ? router.back() : router.replace('/settings');
+  const confirm = async () => {
+    if (deleting.current) return;
+    const current = auth.currentUser;
+    if (!current) { router.replace('/login'); return; }
+    if (usesPassword && !password) { setMessage('ENTER YOUR PASSWORD TO CONFIRM.'); return; }
+    deleting.current = true;
+    setBusy(true); setMessage('');
+    try {
+      if (usesPassword) await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email ?? '', password));
+      else if (Platform.OS === 'web') await reauthenticateWithPopup(current, new GoogleAuthProvider());
+      const name = current.displayName || useGameStore.getState().userProfile.username;
+      await releaseUsername(name, current.uid).catch(() => {});
+      await deleteUser(current);
+      useGameStore.getState().forgetAccount(current.uid);
+      router.dismissAll();
+      router.replace('/login');
+    } catch (e) {
+      deleting.current = false;
+      setBusy(false);
+      const code = (e as { code?: string }).code;
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') setMessage('WRONG PASSWORD. TRY AGAIN.');
+      else if (code === 'auth/too-many-requests') setMessage('TOO MANY TRIES. WAIT A MINUTE.');
+      else if (code === 'auth/network-request-failed') router.push({ pathname: '/no-internet', params: { returnTo: '/delete-account' } });
+      else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') setMessage('');
+      else router.push({ pathname: '/oops', params: { returnTo: '/delete-account' } });
+    }
+  };
+  return <GameCanvas background="settings_screen/Sky.png" keyboard>
+    <BackCloud x={-108} y={80} />
+    <FrontCloud x={302} y={700} />
+    <Art asset="game_screen/exit_game_box.png" x={15.5} y={170} w={362} />
+    {/* The supplied exit frame, with its lettering replaced (as on the log out screen). */}
+    <View style={[box(88,186,220,29),{backgroundColor:'#d4040b'}]} />
+    <Label x={60} y={188} w={273} h={30} size={14.5} outline={2} shadow={false}>DELETE ACCOUNT ?</Label>
+    <View style={[box(88,241,218,52),{backgroundColor:'#ffd600'}]} />
+    <Label x={33} y={246} w={327} h={42} size={11} outline={2} shadow={false} style={{lineHeight:20}}>{'THIS REMOVES YOUR ACCOUNT,\nNAME AND STREAK FOR GOOD.'}</Label>
+    <Art asset="settings_screen/Stone.png" x={14} y={118} w={74} />
+    <Art asset="settings_screen/Paper.png" x={335} y={300} w={49} />
+    {usesPassword && <>
+      <PixelInput label="Password" y={380} value={password} onChangeText={v => { setPassword(v); setMessage(''); }} error={!!message} secure />
+      <Label x={58} y={354} w={285} h={24} size={14} outline={2} shadow={false} align="left">PASSWORD</Label>
+    </>}
+    {!!message && <Label x={18} y={462} w={357} h={30} size={10} color="#ffda00">{message}</Label>}
+    <ArtButton asset="game_screen/yes_exit_button.png" x={112.5} y={500} w={168.25} title={busy ? 'DELETING...' : 'DELETE'} accessibilityLabel="Yes, delete my account" disabled={busy} onPress={confirm} />
+    <ArtButton x={112.5} y={592} w={168.25} title="CANCEL" accessibilityLabel="Cancel account deletion" disabled={busy} onPress={cancel} />
+    <Art asset="settings_screen/Scissors.png" x={40} y={600} w={45} />
   </GameCanvas>;
 }

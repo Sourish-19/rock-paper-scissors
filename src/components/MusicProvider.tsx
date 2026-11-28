@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect } from 'react';
+import { useAudioStore } from '@/store/audioStore';
 import { Platform } from 'react-native';
 import { useAudioPlayer } from 'expo-audio';
 
@@ -13,9 +14,8 @@ interface MusicContextType {
 const MusicContext = createContext<MusicContextType | undefined>(undefined);
 export function MusicProvider({children}: {children: React.ReactNode}) {
   const player = useAudioPlayer(require('../../assets/sounds/retro_bgm.wav'));
-  const [isMuted,setMuted] = useState(false);
-  const [soundVolume,setSound] = useState(4);
-  const [musicVolume,setMusic] = useState(4);
+  const settings = useAudioStore();
+  const { isMuted, musicVolume } = settings;
   useEffect(() => {
     // Expo Audio exposes mutable native player properties by design.
     // eslint-disable-next-line react-hooks/immutability
@@ -29,7 +29,7 @@ export function MusicProvider({children}: {children: React.ReactNode}) {
     window.addEventListener('keydown',resume);
     return () => { window.removeEventListener('pointerdown',resume); window.removeEventListener('keydown',resume); };
   },[player,isMuted,musicVolume]);
-  return <MusicContext.Provider value={{isMuted,toggleMute:async()=>setMuted(v=>!v),soundVolume,musicVolume,setSoundVolume:v=>setSound(Math.max(0,Math.min(5,v))),setMusicVolume:async v=>setMusic(Math.max(0,Math.min(5,v)))}}>{children}</MusicContext.Provider>;
+  return <MusicContext.Provider value={settings}>{children}</MusicContext.Provider>;
 }
 export function useMusic() {
   const context = useContext(MusicContext);
