@@ -344,7 +344,7 @@ No artwork, references, animations, typography, Firebase config or share-menu de
 - [x] Username rules published (confirmed by a live sign-up).
 - [x] Firestore rules: strict room state machine (per-field, per-seat), no room listing, seat take-over limited to `joiner` + `status`. 84 emulator tests: `npm run test:rules`.
 - [x] Hidden moves: commit-reveal (sha256 of move + secret) verified by the rules with `hashing.sha256`; results and scores must follow from the revealed moves; a stalled reveal forfeits after 20 s. No Cloud Functions / Blaze plan needed.
-- [ ] Rules deployed and confirmed in the console (rooms + usernames + profiles). **Publish `firestore.rules` together with the new app build:** older app versions cannot play online under the new rules.
+- [x] Rules deployed and confirmed in the console (rooms + usernames + profiles), 28 Nov 2026. **Publish `firestore.rules` together with the new app build:** older app versions cannot play online under the new rules.
 - [x] In-app account deletion (also releases the username): Settings → Delete account, password re-check (Google popup on web). Tested live on Firebase.
 - [x] Profile (avatar, streak) stored in `profiles/{uid}`, restored on a new phone, deleted with the account.
 - [x] Room cleanup: the last player out deletes a finished room; every room carries `expireAt` (+24 h). Optional TTL safety net for crashed/abandoned rooms: needs the Blaze (billing) plan; when on Blaze, Google Cloud console → Firestore → Time to live → collection group `rooms`, field `expireAt`, offset 0. Skipped for now (project is on Spark).
@@ -352,7 +352,7 @@ No artwork, references, animations, typography, Firebase config or share-menu de
 - [x] Android permissions trimmed (microphone, foreground service, photo access, overlay blocked; music no longer plays in the background); iOS microphone prompt removed and photo text corrected.
 - [x] iOS swipe-back disabled on game and result screens.
 - [x] Removed `/explore`, `/connection-preview`, the Expo starter components and the unused Supabase packages.
-- [ ] Privacy policy: drafted at `docs/privacy-policy.html`. **Add the contact email**, turn on GitHub Pages (Settings → Pages → `main` / `docs`), then put the URL in the store data-safety / privacy forms.
+- [ ] Privacy policy: `docs/privacy-policy.html` (contact email added). Turn on GitHub Pages (Settings → Pages → `main` / `docs`); URL: https://sourish-19.github.io/rock-paper-scissors/privacy-policy.html. Put it in the store data-safety / privacy forms.
 - [ ] Sound effects wired (§11) once supplied; pause toggle remembers its level.
 - [ ] Device pass on Android and iOS: safe areas, keyboard, audio in background, live Bo3/Bo5, reconnect, Save/More/app-targeted share.
 - [ ] (Later) Native Google sign-in.
