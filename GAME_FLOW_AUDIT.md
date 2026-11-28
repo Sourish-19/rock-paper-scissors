@@ -347,7 +347,7 @@ No artwork, references, animations, typography, Firebase config or share-menu de
 - [ ] Rules deployed and confirmed in the console (rooms + usernames + profiles). **Publish `firestore.rules` together with the new app build:** older app versions cannot play online under the new rules.
 - [x] In-app account deletion (also releases the username): Settings → Delete account, password re-check (Google popup on web). Tested live on Firebase.
 - [x] Profile (avatar, streak) stored in `profiles/{uid}`, restored on a new phone, deleted with the account.
-- [x] Room cleanup: the last player out deletes a finished room; every room carries `expireAt` (+24 h). **Enable the TTL policy** in Firebase console → Firestore → TTL: collection group `rooms`, field `expireAt`.
+- [x] Room cleanup: the last player out deletes a finished room; every room carries `expireAt` (+24 h). Optional TTL safety net for crashed/abandoned rooms: needs the Blaze (billing) plan; when on Blaze, Google Cloud console → Firestore → Time to live → collection group `rooms`, field `expireAt`, offset 0. Skipped for now (project is on Spark).
 - [x] `app.json`: name "Rock Paper Scissors", scheme `rockpaperscissors`, `ios.bundleIdentifier` `com.sou19.rockpaperscissors`, icons and splash from `assets/logo`. Slug kept as `temp_project` (it is tied to the EAS project).
 - [x] Android permissions trimmed (microphone, foreground service, photo access, overlay blocked; music no longer plays in the background); iOS microphone prompt removed and photo text corrected.
 - [x] iOS swipe-back disabled on game and result screens.
