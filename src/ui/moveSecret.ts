@@ -1,0 +1,36 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Crypto from 'expo-crypto';
+import type { Move } from './online';
+
+/**
+ * Commit-reveal for online moves (enforced by firestore.rules): the room first holds only
+ * sha256("<move>:<secret>"), and the move and secret are written after both players have committed.
+ * The secret is kept on the phone (and survives an app restart) until the round is revealed.
+ */
+export type MoveSecret = { move: Move; salt: string };
+const key = (code: string, matchId: number, round: number) => `rps-move:${code}:${matchId}:${round}`;
+const toHex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+
+export async function createMoveSecret(code: string, matchId: number, round: number, move: Move) {
+  const secret: MoveSecret = { move, salt: toHex(Crypto.getRandomBytes(16)) };
+  try { await AsyncStorage.setItem(key(code, matchId, round), JSON.stringify(secret)); } catch { /* memory copy below still works */ }
+  memory.set(key(code, matchId, round), secret);
+  const commit = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${move}:${secret.salt}`)).toLowerCase();
+  return { secret, commit };
+}
+
+const memory = new Map<string, MoveSecret>();
+export async function loadMoveSecret(code: string, matchId: number, round: number): Promise<MoveSecret | null> {
+  const k = key(code, matchId, round);
+  if (memory.has(k)) return memory.get(k)!;
+  try {
+    const raw = await AsyncStorage.getItem(k);
+    return raw ? JSON.parse(raw) as MoveSecret : null;
+  } catch { return null; }
+}
+
+export async function forgetMoveSecret(code: string, matchId: number, round: number) {
+  const k = key(code, matchId, round);
+  memory.delete(k);
+  try { await AsyncStorage.removeItem(k); } catch { /* nothing to clean */ }
+}

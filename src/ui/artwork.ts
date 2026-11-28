@@ -220,6 +220,16 @@ export const artwork = {
   "settings_screen/volume_value.png": { source: require("../../assets/settings_screen/volume_value.png"), width: 49, height: 49 },
   "settings_screen/username_gender_box.png": { source: require("../../assets/settings_screen/username_gender_box.png"), width: 1225, height: 289 },
   "share_screen/mobile_hand.png": { source: require("../../assets/share_screen/mobile_hand.png"), width: 1580, height: 3351 },
+  "share_screen/share_your_results_container.png": { source: require("../../assets/share_screen/share_your_results_container.png"), width: 1448, height: 987 },
+  "share_screen/download.png": { source: require("../../assets/share_screen/download.png"), width: 184, height: 184 },
+  "share_screen/whatsapp.png": { source: require("../../assets/share_screen/whatsapp.png"), width: 184, height: 184 },
+  "share_screen/instagram.png": { source: require("../../assets/share_screen/instagram.png"), width: 184, height: 184 },
+  "share_screen/twitter.png": { source: require("../../assets/share_screen/twitter.png"), width: 184, height: 184 },
+  "share_screen/telegram.png": { source: require("../../assets/share_screen/telegram.png"), width: 184, height: 184 },
+  "share_screen/mail.png": { source: require("../../assets/share_screen/mail.png"), width: 184, height: 184 },
+  "share_screen/sms.png": { source: require("../../assets/share_screen/sms.png"), width: 184, height: 184 },
+  "share_screen/more.png": { source: require("../../assets/share_screen/more.png"), width: 184, height: 184 },
+  "share_screen/copy.png": { source: require("../../assets/share_screen/copy.png"), width: 184, height: 184 },
   "victory_defeat_draw_screen_online_duel_match/accept_button.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/accept_button.png"), width: 673, height: 289 },
   "victory_defeat_draw_screen_online_duel_match/Blue Balloon.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/Blue Balloon.png"), width: 433, height: 529 },
   "victory_defeat_draw_screen_online_duel_match/cloud_1.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/cloud_1.png"), width: 1280, height: 600 },
@@ -269,6 +279,10 @@ export const artwork = {
   "victory_screen_solo_match/Stone.png": { source: require("../../assets/victory_screen_solo_match/Stone.png"), width: 339, height: 270 },
   "victory_screen_solo_match/Victory Stadium.png": { source: require("../../assets/victory_screen_solo_match/Victory Stadium.png"), width: 972, height: 1089 },
   "victory_screen_solo_match/victory.png": { source: require("../../assets/victory_screen_solo_match/victory.png"), width: 1152, height: 188 },
+  "online_duel_screen/disconnected_dialoge_box.png": { source: require("../../assets/online_duel_screen/disconnected_dialoge_box.png"), width: 1448, height: 695 },
+  "online_duel_screen/no_wifi_icon.png": { source: require("../../assets/online_duel_screen/no_wifi_icon.png"), width: 148, height: 136 },
+  "online_duel_screen/reconnecting_wifi.png": { source: require("../../assets/online_duel_screen/reconnecting_wifi.png"), width: 408, height: 368 },
+  "online_duel_screen/warning.png": { source: require("../../assets/online_duel_screen/warning.png"), width: 528, height: 496 },
 } as const;
 export type Artwork = keyof typeof artwork;
 

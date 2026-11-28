@@ -43,7 +43,7 @@ export function Enter({ children, from = 'up', delay = 0, duration = 260, distan
   return <Animated.View pointerEvents="box-none" style={[box(0, 0, CANVAS.width, CANVAS.height), { opacity, transform }]}>{children}</Animated.View>;
 }
 
-export function GameCanvas({ children, background = 'general/Sky.png', keyboard = false, statusBar = 'light', captureRef }: { children: ReactNode; background?: Artwork | null; keyboard?: boolean; statusBar?: 'light' | 'dark'; /** Attached to the visible screen, for screenshots. */ captureRef?: React.RefObject<View | null> }) {
+export function GameCanvas({ children, overlay, background = 'general/Sky.png', keyboard = false, statusBar = 'light', topFillColor, captureRef }: { children: ReactNode; overlay?: ReactNode; background?: Artwork | null; keyboard?: boolean; statusBar?: 'light' | 'dark'; topFillColor?: string; /** Attached to the visible screen, for screenshots. */ captureRef?: React.RefObject<View | null> }) {
   const insets = useSafeAreaInsets();
   // Each time the screen comes into view (opened, or returned to with back) its content replays its entrance.
   // Web has no navigator crossfade (the previous screen is hidden at once), so there the whole screen fades in too.
@@ -81,6 +81,9 @@ export function GameCanvas({ children, background = 'general/Sky.png', keyboard 
           </View>
         </View>
       </Animated.View>
+      {/* Fill the physical top inset and any extra fit space, outside the animated design. */}
+      {topFillColor && <View pointerEvents="none" style={{position:'absolute',top:0,left:0,right:0,height:Math.max(insets.top,frameTop),backgroundColor:topFillColor}} />}
+      {overlay && <View pointerEvents="box-none" style={{position:'absolute',left:(area.width-frame.width)/2,top:frameTop,width:393,height:852,transform:[{scale}],transformOrigin:'top left'}}>{overlay}</View>}
     </View>
   </KeyboardAvoidingView>;
 }

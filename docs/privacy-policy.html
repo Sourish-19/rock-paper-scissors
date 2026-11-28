@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy Policy · Rock Paper Scissors</title>
+<meta name="description" content="What the Rock Paper Scissors game collects, why, and how to delete it.">
+<style>
+  :root { --sky: #0087ed; --ink: #10233a; --muted: #4a5d72; --paper: #ffffff; --gold: #ffd000; --line: #d8e3ee; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--sky); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  .sheet { background: var(--paper); border: 4px solid #000; box-shadow: 6px 6px 0 #000; padding: 28px 24px; }
+  h1 { margin: 0 0 4px; font-size: 1.9rem; line-height: 1.2; }
+  .meta { color: var(--muted); margin: 0 0 24px; }
+  h2 { margin: 32px 0 8px; font-size: 1.2rem; border-bottom: 3px solid var(--gold); padding-bottom: 4px; }
+  ul { padding-left: 1.2em; }
+  li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 0.95rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--line); }
+  th { background: #f3f7fb; }
+  .todo { background: #fff3b0; padding: 0 4px; }
+  @media (max-width: 560px) { table, thead, tbody, tr, th, td { display: block; } thead { display: none; } td { border: 0; padding: 2px 0; } tr { border-bottom: 1px solid var(--line); padding: 8px 0; } td:first-child { font-weight: 700; } }
+</style>
+</head>
+<body>
+<main>
+<div class="sheet">
+<h1>Privacy Policy</h1>
+<p class="meta">Rock Paper Scissors (Android and iOS app) · Effective 28 November 2026</p>
+
+<p>Rock Paper Scissors is a small pixel-art game you can play against the computer or against a friend online.
+This page explains what the game stores about you, why, and how to delete it. The game has no ads, no
+advertising IDs and no analytics.</p>
+
+<h2>What we collect and why</h2>
+<table>
+  <thead><tr><th>Data</th><th>Why</th><th>Where it is kept</th></tr></thead>
+  <tbody>
+    <tr><td>Email address and password</td><td>To create your account and sign you in. Your password is handled by Firebase Authentication and is never visible to us.</td><td>Firebase Authentication (Google)</td></tr>
+    <tr><td>Username</td><td>Shown to your opponent in online duels, and reserved so no one else can take it.</td><td>Cloud Firestore (Google)</td></tr>
+    <tr><td>Avatar choice and win streak</td><td>So your profile follows you to a new phone.</td><td>Cloud Firestore, and on your phone</td></tr>
+    <tr><td>Online match data: room code, moves, scores, and connection times</td><td>To run a duel between two players fairly, including reconnecting after a dropped connection.</td><td>Cloud Firestore; each room is deleted when both players leave, or automatically after about a day</td></tr>
+    <tr><td>Result images</td><td>When you tap Share or Download, the game creates a picture of your result. It is saved to your photos or sent to the app you pick, only when you choose to.</td><td>Your phone, and the app you share it to</td></tr>
+    <tr><td>Settings (sound and music volume)</td><td>To remember your preferences.</td><td>Your phone only</td></tr>
+  </tbody>
+</table>
+<p>If you sign in with Google (web version), we receive your Google account's email address and name from Google
+to create your account.</p>
+
+<h2>Permissions the app asks for</h2>
+<ul>
+  <li><strong>Photos (save only):</strong> to save a result image when you tap Download. The game does not read your photo library.</li>
+  <li><strong>Internet:</strong> for accounts and online duels.</li>
+</ul>
+<p>The game does not use your microphone, camera, location or contacts.</p>
+
+<h2>Who can see your data</h2>
+<ul>
+  <li><strong>Your opponent</strong> sees your username, avatar, win streak and the moves of the match you play together.</li>
+  <li><strong>Google Firebase</strong> stores the data on our behalf as a service provider (<a href="https://firebase.google.com/support/privacy">Firebase privacy information</a>).</li>
+  <li>We do not sell your data or share it with anyone else.</li>
+</ul>
+
+<h2>How long we keep it</h2>
+<ul>
+  <li>Account, username and profile: until you delete your account.</li>
+  <li>Online rooms: deleted when both players leave, otherwise automatically after about a day.</li>
+</ul>
+
+<h2>Delete your account</h2>
+<p>Open <strong>Settings → Delete account</strong> in the app and confirm with your password. This permanently
+deletes your account, frees your username and removes your saved profile. If you cannot open the app, email us
+(below) from the address you signed up with and we will delete it for you.</p>
+
+<h2>Children</h2>
+<p>The game is not directed at children under 13, and we do not knowingly collect personal data from them. If you
+believe a child has created an account, contact us and we will delete it.</p>
+
+<h2>Security</h2>
+<p>Data is sent over encrypted connections. Access to stored data is limited by security rules: only you can read
+your profile, and only the two players of a match can change it.</p>
+
+<h2>Changes</h2>
+<p>If this policy changes, we will update this page and its effective date.</p>
+
+<h2>Contact</h2>
+<p>Questions or deletion requests: <span class="todo">[CONTACT EMAIL — add before publishing]</span></p>
+</div>
+</main>
+</body>
+</html>

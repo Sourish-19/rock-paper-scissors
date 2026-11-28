@@ -6,7 +6,11 @@ import { useGameStore, type Choice } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { Art, Backdrop, ArtButton, box, CanvasEdges, Dimmer, GameCanvas, HeaderDecor, Label, Enter } from './primitives';
 import { type Artwork } from './artwork';
-import { roomRef, settleOnlineRound, type Move, type Room, winner } from './online';
+import { useAndroidBack } from './useAndroidBack';
+import { ConnectionScreen } from './ConnectionScreen';
+import { useRoomConnection } from './useRoomConnection';
+import { claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
+import { loadMoveSecret } from './moveSecret';
 
 type Phase = 'selecting'|'waiting'|'counting'|'reveal'|'feedback';
 type Overlay = null|'pause'|'quit'|'restart';
@@ -32,15 +36,17 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
   const shadowDx=(move:Choice)=>move==='paper'?30:22;
   // On phones the opponent's sleeve starts at the physical top edge (under the status bar), and the countdown
   // stays centred in the gap between the two hands, which grows by that amount.
-  const { top: screenTop } = useContext(CanvasEdges);
-  const topY=-screenTop, countY=396-screenTop/2;
+  const { top: screenTop, bottom: screenBottom } = useContext(CanvasEdges);
+  const topY=-screenTop, bottomY=852+screenBottom-bottom.h, countY=396-screenTop/2;
   // The player's pips stack upwards from the first round, mirroring the opponent's column.
   const bottomPipY=(i:number)=>663-i*36;
-  // Classic rock-paper-scissors pump: on every count both fists dip toward each other and spring back, and on the
-  // reveal they thrust in once more and settle, so the round reads as one continuous motion.
+  // Drawn rounds are replayed and take no pip: the pips count decided rounds only.
+  const decided=history.filter(mark=>mark!=='draw');
+  // Retract into the screen edges on each beat, then return to the resting pose.
+  // Sleeves stay beyond the physical viewport instead of lifting away and exposing a gap.
   const [pump]=useState(()=>new Animated.Value(0));
   useEffect(()=>{
-    if(phase!=='counting'&&phase!=='reveal')return;
+    if(phase!=='counting'&&phase!=='reveal'){pump.setValue(0);return;}
     const nativeDriver=Platform.OS!=='web';
     const beat=Animated.sequence([
       Animated.timing(pump,{toValue:1,duration:phase==='reveal'?110:150,easing:Easing.out(Easing.quad),useNativeDriver:nativeDriver}),
@@ -49,28 +55,29 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
     beat.start();
     return()=>beat.stop();
   },[pump,phase,countdown]);
-  const towards=(sign:number)=>({transform:[{translateY:pump.interpolate({inputRange:[0,1],outputRange:[0,sign*18]})}]});
+  // Clamp the spring's overshoot so it cannot carry either sleeve back inside the viewport.
+  const retract=(sign:number)=>({transform:[{translateY:pump.interpolate({inputRange:[0,1],outputRange:[0,sign*18],extrapolate:'clamp'})}]});
   const layer=box(0,0,393,852);
   return <>
     <View style={{position:'absolute',opacity:0,width:1,height:1,overflow:'hidden',pointerEvents:'none'}}>
       {(['rock','paper','scissors'] as const).flatMap(m=>[hand(m,true),hand(m,false)]).map(a=><Art key={a} asset={a} x={0} y={0} w={1} h={1}/>)}
     </View>
-    <Animated.View style={[layer,{pointerEvents:'none'},towards(1)]}>
+    <Animated.View style={[layer,{pointerEvents:'none'},retract(-1)]}>
       <Art asset={hand(opponentMove,true)} x={topX+shadowDx(opponentMove)} y={topY} w={top.w} h={top.h} rotate={180} tint="#000" opacity={0.65}/>
       <Art asset={hand(opponentMove,true)} x={topX} y={topY} w={top.w} h={top.h} rotate={180}/>
     </Animated.View>
-    <Animated.View style={[layer,{pointerEvents:'none'},towards(-1)]}>
-      <Art asset={hand(mineMove,false)} x={bottomX+shadowDx(mineMove)} y={852-bottom.h} w={bottom.w} h={bottom.h} tint="#000" opacity={0.65}/>
-      <Art asset={hand(mineMove,false)} x={bottomX} y={852-bottom.h} w={bottom.w} h={bottom.h}/>
+    <Animated.View style={[layer,{pointerEvents:'none'},retract(1)]}>
+      <Art asset={hand(mineMove,false)} x={bottomX+shadowDx(mineMove)} y={bottomY} w={bottom.w} h={bottom.h} tint="#000" opacity={0.65}/>
+      <Art asset={hand(mineMove,false)} x={bottomX} y={bottomY} w={bottom.w} h={bottom.h}/>
     </Animated.View>
     {/* Names up to the 12-character signup limit stay on one line: wide boxes, shrinking only when needed. */}
     <Label x={27} y={27} w={280} h={26} size={Math.min(16, 280 / Math.max(opponentName.length, 1))} align="left">{opponentName.toUpperCase()}</Label>
     <Label x={186} y={718} w={180} h={26} size={Math.min(15, 180 / Math.max(name.length, 1))} align="right">{name.toUpperCase()}</Label>
     {Array.from({length:maxRounds},(_,i)=><View key={i}>
       <Art asset="game_screen/empty_score.png" x={27} y={75+i*36} w={36}/>
-      {history[i]&&history[i]!=='draw'&&<Enter from="fade"><Art asset={history[i]==='win'?'game_screen/lost_point.png':'game_screen/won_point.png'} x={27} y={75+i*36} w={36}/></Enter>}
+      {decided[i]&&<Enter from="fade"><Art asset={decided[i]==='win'?'game_screen/lost_point.png':'game_screen/won_point.png'} x={27} y={75+i*36} w={36}/></Enter>}
       <Art asset="game_screen/empty_score.png" x={330} y={bottomPipY(i)} w={36}/>
-      {history[i]&&history[i]!=='draw'&&<Enter from="fade"><Art asset={history[i]==='win'?'game_screen/won_point.png':'game_screen/lost_point.png'} x={330} y={bottomPipY(i)} w={36}/></Enter>}
+      {decided[i]&&<Enter from="fade"><Art asset={decided[i]==='win'?'game_screen/won_point.png':'game_screen/lost_point.png'} x={330} y={bottomPipY(i)} w={36}/></Enter>}
     </View>)}
     <ArtButton asset="game_screen/Settings Button.png" x={320} y={26} w={46} accessibilityLabel="Pause game" onPress={onPause}/>
     {(['rock','paper','scissors'] as const).map((move,i)=><ArtButton key={move} asset="game_screen/control_buttons.png" x={39+i*121.5} y={754} w={72} accessibilityLabel={`Choose ${move}`} disabled={phase!=='selecting'} dimDisabled={false} onPress={()=>onMove(move)}>
@@ -114,8 +121,9 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
     <Enter key={state} from={state==='pause'?'up':'scale'}>
     {state==='pause'?<>
       <HeaderDecor title="game_screen/Group 83.png" x={70} y={46} w={248} paperX={318} paperY={38}/>
-      <ArtButton asset="game_screen/button.png" x={100.5} y={222} w={192.25} title="RESUME" onPress={onResume}/>
-      <ArtButton asset="game_screen/button.png" x={100.5} y={335} w={192.25} title={online?'REMATCH':'RESTART'} onPress={()=>setState('restart')}/>
+      <ArtButton asset="game_screen/button.png" x={100.5} y={222} w={192.25} title={online?'BACK TO MATCH':'RESUME'} size={online?12:16} onPress={onResume}/>
+      {online && <Label x={20} y={185} w={353} size={9}>MATCH CONTINUES WHILE SETTINGS ARE OPEN</Label>}
+      <ArtButton asset="game_screen/button.png" x={100.5} y={335} w={192.25} title={online?'NEW DUEL':'RESTART'} onPress={()=>setState('restart')}/>
       <ArtButton asset="game_screen/button.png" x={100.5} y={448} w={192.25} accessibilityLabel={soundVolume>0?'Turn sound off':'Turn sound on'} onPress={()=>setSoundVolume(soundVolume>0?0:4)}>
         <Label x={8} y={23} w={122} size={15}>SOUND :</Label><Label x={133} y={23} w={48} size={15} color={soundVolume>0?'#7bcc00':'#d74747'}>{soundVolume>0?'ON':'OFF'}</Label>
       </ArtButton>
@@ -144,6 +152,7 @@ export function SoloGameScreen() {
   const [chosen,setChosen]=useState<Move>('rock');
   const [history,setHistory]=useState<RoundMark[]>([]);
   const [overlay,setOverlay]=useState<Overlay>(null);
+  useAndroidBack(useCallback(()=>setOverlay(current=>current ? null : 'quit'),[]));
   useEffect(()=>{resetScore();},[resetScore]);
   useEffect(()=>{
     if(overlay)return;
@@ -157,7 +166,8 @@ export function SoloGameScreen() {
       const state=useGameStore.getState().matchState;
       setHistory(p=>[...p,state.result as RoundMark]);
       const target=Math.ceil(state.maxRounds/2);
-      if(state.userScore>=target||state.computerScore>=target||state.round>state.maxRounds){
+      // Drawn rounds are replayed, so the match only ends when someone wins the majority.
+      if(state.userScore>=target||state.computerScore>=target){
         if(state.userScore>state.computerScore){incrementStreak();router.replace('/game/victory');}
         else if(state.userScore<state.computerScore){resetStreak();router.replace('/game/defeat');}
         else router.replace('/game/draw');
@@ -172,31 +182,61 @@ export function SoloGameScreen() {
   </GameCanvas>;
 }
 
-function OnlineRound({room,myUid,onError,onPause}:{room:Room;myUid:string;onError:()=>void;onPause:()=>void}) {
+function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myUid:string;onError:()=>void;onPause:()=>void;suspended?:boolean}) {
   const isHost=room.creator.uid===myUid;
+  const seat=isHost?'creator':'joiner',other=isHost?'joiner':'creator';
+  const matchId=room.matchId??0;
   const choices=room.roundChoices[room.currentRound];
   const [phase,setPhase]=useState<Phase>('selecting');
   const [countdown,setCountdown]=useState(1);
   const [chosen,setChosen]=useState<Choice>(null);
+  // Moves are committed as hashes and revealed only once both players have chosen (see firestore.rules).
   const both=!!choices?.creatorChoice&&!!choices?.joinerChoice;
-  const myMove=(isHost?choices?.creatorChoice:choices?.joinerChoice)??chosen;
-  const theirMove=(isHost?choices?.joinerChoice:choices?.creatorChoice)??null;
+  const bothCommitted=!!choices?.creatorCommit&&!!choices?.joinerCommit;
+  const myCommitted=!!choices?.[`${seat}Commit`];
+  const myRevealed=!!choices?.[`${seat}Choice`];
+  const theirRevealed=!!choices?.[`${other}Choice`];
+  const myMove=choices?.[`${seat}Choice`]??chosen;
+  const theirMove=choices?.[`${other}Choice`]??null;
   const actualResult=choices?.creatorChoice&&choices.joinerChoice?winner(choices.creatorChoice,choices.joinerChoice):null;
-  const result:RoundMark|undefined=actualResult==='draw'?'draw':actualResult?(actualResult===(isHost?'creator':'joiner')?'win':'lose'):undefined;
+  const result:RoundMark|undefined=actualResult==='draw'?'draw':actualResult?(actualResult===seat?'win':'lose'):undefined;
+  // After an app restart mid-round, show the move this phone committed.
   useEffect(()=>{
-    if(!both||room.status!=='playing')return;
-    const timers=[setTimeout(()=>setPhase('counting'),0),setTimeout(()=>setCountdown(2),600),setTimeout(()=>setCountdown(3),1200),setTimeout(()=>setCountdown(4),1800),setTimeout(()=>setPhase('reveal'),2700),setTimeout(()=>setPhase('feedback'),3350),setTimeout(()=>{if(isHost)void settleOnlineRound(room.roomId,room.currentRound).catch(onError);},4850)];
+    if(!myCommitted||myRevealed)return;
+    let live=true;
+    void loadMoveSecret(room.roomId,matchId,room.currentRound).then(secret=>{if(live&&secret)setChosen(secret.move);});
+    return()=>{live=false;};
+  },[myCommitted,myRevealed,room.roomId,matchId,room.currentRound]);
+  // Both committed: reveal this phone's move (retrying until the room shows it).
+  useEffect(()=>{
+    if(!bothCommitted||myRevealed||suspended)return;
+    const reveal=()=>{void revealOnlineMove(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    reveal();
+    const timer=setInterval(reveal,2000);
+    return()=>clearInterval(timer);
+  },[bothCommitted,myRevealed,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  // The opponent saw this reveal but will not reveal theirs: after 20 s (server time) the round is ours.
+  useEffect(()=>{
+    if(!myRevealed||theirRevealed||!choices?.[`${other}Commit`]||suspended)return;
+    const claim=()=>{void claimForfeit(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    const first=setTimeout(claim,21000),again=setInterval(claim,5000);
+    return()=>{clearTimeout(first);clearInterval(again);};
+  },[myRevealed,theirRevealed,choices,other,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  useEffect(()=>{
+    if(!both||room.status!=='playing'||suspended)return;
+    // Either connected player can settle; the transaction makes duplicate calls harmless.
+    const timers=[setTimeout(()=>setPhase('counting'),0),setTimeout(()=>setCountdown(2),600),setTimeout(()=>setCountdown(3),1200),setTimeout(()=>setCountdown(4),1800),setTimeout(()=>setPhase('reveal'),2700),setTimeout(()=>setPhase('feedback'),3350),setTimeout(()=>{void settleOnlineRound(room.roomId,room.currentRound).catch(onError);},4850)];
     return()=>timers.forEach(clearTimeout);
-  },[both,isHost,room.currentRound,room.roomId,room.status,onError]);
+  },[both,isHost,room.currentRound,room.roomId,room.status,onError,suspended]);
   const makeMove=async(move:Move)=>{
-    if(phase!=='selecting')return;
+    if(phase!=='selecting'||suspended||myMove||myCommitted)return;
     setChosen(move);setPhase('waiting');
-    try{await updateDoc(roomRef(room.roomId),{[`roundChoices.${room.currentRound}.${isHost?'creatorChoice':'joinerChoice'}`]:move});}
-    catch{setChosen(null);setPhase('selecting');onError();}
+    try{const accepted=await submitOnlineMove(room.roomId,myUid,matchId,room.currentRound,move);if(!accepted){setChosen(null);setPhase('selecting');}}
+    catch{setChosen(null);setPhase('selecting');}
   };
   const history=Object.keys(room.roundWinners).sort((a,b)=>Number(a)-Number(b)).map(k=>room.roundWinners[k]==='draw'?'draw':room.roundWinners[k]===(isHost?'creator':'joiner')?'win':'lose') as RoundMark[];
   const me=isHost?room.creator:room.joiner,opponent=isHost?room.joiner:room.creator;
-  return <Arena mine={myMove} opponent={theirMove} phase={phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
+  return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
 }
 
 export function MultiplayerGameScreen() {
@@ -206,33 +246,41 @@ export function MultiplayerGameScreen() {
   const [overlay,setOverlay]=useState<Overlay>(null);
   const [left,setLeft]=useState(false);
   const [leaving,setLeaving]=useState(false);
+  const [unavailable,setUnavailable]=useState(false);
   const {setOnlineResult,setMaxRounds}=useGameStore();
-  const fail=useCallback(()=>router.push({pathname:'/oops',params:{returnTo:'/online-lobby'}}),[router]);
+  const connection=useRoomConnection(roomId,myUid,room,!leaving&&!left&&!unavailable&&room?.status!=='finished');
+  const fail=useCallback(()=>{ /* Heartbeat watchdog handles transient connection failures. */ },[]);
   useEffect(()=>{
     if(!roomId||!myUid)return;
     return onSnapshot(roomRef(roomId),snapshot=>{
-      if(!snapshot.exists()){setLeft(true);return;}
+      if(!snapshot.exists()){if(!snapshot.metadata.fromCache)setUnavailable(true);return;}
       const data=snapshot.data() as Room;
       const host=data.creator.uid===myUid;
-      if(!host&&data.joiner?.uid!==myUid){setLeft(true);return;}
+      if(!host&&data.joiner?.uid!==myUid){setUnavailable(true);return;}
       setRoom(data);setMaxRounds(data.maxRounds);
       if(data.exits?.creatorExited||data.exits?.joinerExited){setLeft(true);return;}
-      if(data.status==='finished'&&data.joiner&&!leaving){
+      if(data.status==='finished'&&data.joiner&&!leaving&&!data.endedReason){
         const me=host?data.creator:data.joiner,opponent=host?data.joiner:data.creator;
         setOnlineResult({roomId,myUid,matchId:data.matchId??0,me,opponent,outcome:me.score>opponent.score?'win':me.score<opponent.score?'lose':'draw'});
         router.replace('/game/online-result');
       }
-    },fail);
+    },()=>setUnavailable(true));
   },[roomId,myUid,router,setOnlineResult,setMaxRounds,fail,leaving]);
   const quit=async()=>{
     setLeaving(true);
-    try{if(roomId&&room)await updateDoc(roomRef(roomId),{[`exits.${room.creator.uid===myUid?'creatorExited':'joinerExited'}`]:true,status:'finished'});}
-    catch{ /* Allow local exit even if connection was lost. */ }
+    // Firestore can queue writes indefinitely offline; local exit must never wait for acknowledgement.
+    if(roomId&&room&&room.status==='playing')void updateDoc(roomRef(roomId),{[`exits.${room.creator.uid===myUid?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'}).catch(()=>{});
     router.dismissTo('/home');
   };
+  const ended=left||unavailable||!roomId||!myUid||!!room?.endedReason;
+  const reconnecting=connection.reconnecting||room?.disconnect?.uid===myUid;
+  const suspended=ended||reconnecting||!!room?.disconnect;
+  useAndroidBack(()=>{if(suspended)void quit();else setOverlay(current=>current?null:'quit');});
+  if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':left||room?.endedReason==='left'?'left':'disconnect'} onLeave={()=>{void quit();}}/>;
+  if(reconnecting)return <ConnectionScreen state="reconnecting" onLeave={()=>{void quit();}}/>;
+  if(room?.disconnect)return <ConnectionScreen state="disconnected" seconds={connection.seconds} onLeave={()=>{void quit();}}/>;
   return <GameCanvas background="game_screen/grass_Background.png">
-    {room&&myUid?<OnlineRound key={`${room.matchId??0}:${room.currentRound}`} room={room} myUid={myUid} onError={fail} onPause={()=>setOverlay('pause')}/>:<Label x={20} y={400} w={353} size={17}>CONNECTING...</Label>}
+    {room&&myUid?<OnlineRound key={`${room.matchId??0}:${room.currentRound}`} room={room} myUid={myUid} suspended={suspended} onError={fail} onPause={()=>setOverlay('pause')}/>:<Label x={20} y={400} w={353} size={17}>CONNECTING...</Label>}
     <PauseOverlay state={overlay} setState={setOverlay} online onResume={()=>setOverlay(null)} onQuit={quit} onRestart={async()=>{await quit();router.replace('/online-lobby');}}/>
-    {(left||!roomId||!myUid)&&<><Dimmer/><Enter from="scale"><Art asset="Oops_Screen/oops.png" x={15.5} y={289} w={362}/><View style={[box(38,352,315,62),{backgroundColor:'#ffda00'}]}><Label x={0} y={4} w={315} h={60} size={12}>YOUR FRIEND LEFT\nTHIS DUEL.</Label></View><ArtButton x={112.5} y={463} w={168.25} title="HOME" onPress={()=>router.dismissTo('/home')}/></Enter></>}
   </GameCanvas>;
 }

@@ -12,7 +12,7 @@ import { type Artwork } from './artwork';
 type Dialog = { art: Artwork; title?: string; body?: string; created?: boolean };
 export function AuthScreen({ signup = false }: { signup?: boolean }) {
   const router = useRouter();
-  const { setUserSession, setUserProfile, userProfile } = useGameStore();
+  const { setUserSession, setUserProfile } = useGameStore();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -24,7 +24,7 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     setUserSession(user);
     // Accounts created before names were reserved claim theirs on sign-in, if it's still free.
     if (!signup) void claimExistingUsername(user.displayName, user.uid);
-    setUserProfile({ ...userProfile, username: user.displayName || username.trim() || user.email?.split('@')[0] || 'PLAYER' });
+    setUserProfile({ ...useGameStore.getState().userProfile, username: user.displayName || username.trim() || user.email?.split('@')[0] || 'PLAYER' });
   };
   const showFailure = (error: unknown) => {
     const code = (error as { code?: string }).code;

@@ -2,13 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { onAuthStateChanged } from 'firebase/auth';
-import { deleteDoc, onSnapshot, runTransaction, updateDoc } from 'firebase/firestore';
+import { onSnapshot, runTransaction, Timestamp } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, BackButton, box, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, focusAtEnd, Enter } from './primitives';
 import { BackCloud, FrontCloud } from './motion';
 import { ShareSheet } from './ShareSheet';
-import { roomRef, type Player, type Room } from './online';
+import { roomRef, startRoomMatch, type Player, type Room } from './online';
+import { useAndroidBack } from './useAndroidBack';
+import { captureScreen } from './capture';
+
+/** Rooms carry an expiry; Firestore's TTL policy on rooms.expireAt deletes abandoned ones after a day. */
+const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
 
 export default function OnlineLobbyScreen() {
   const router = useRouter();
@@ -24,6 +29,9 @@ export default function OnlineLobbyScreen() {
   const [copied,setCopied] = useState(false);
   const codeInput = useRef<TextInput>(null);
   const [sheet,setSheet] = useState(false);
+  // The invite sheet's Download/Instagram tiles take a PNG of this screen, without its buttons.
+  const canvasRef = useRef<View>(null), backLayer = useRef<View>(null), buttonLayer = useRef<View>(null);
+  const captureInvite = async () => ({ uri: await captureScreen(canvasRef,[backLayer,buttonLayer]), filename: `rps-room-${code}.png` });
   const isHost = room?.creator.uid === uid;
   // The crown number on player cards is the player's current win streak, as on Home.
   const player: Player = { ...userProfile, crowns: winStreak, username: auth.currentUser?.displayName || userProfile.username, uid, score:0 };
@@ -50,7 +58,7 @@ export default function OnlineLobbyScreen() {
         const candidate=String(Math.floor(100000+Math.random()*900000));
         const success=await runTransaction(db,async t=>{
           const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
-          const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0};
+          const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:Timestamp.fromMillis(Date.now()+ROOM_LIFETIME_MS)};
           t.set(ref,data);return true;
         });
         if(success)created=candidate;
@@ -91,11 +99,22 @@ export default function OnlineLobbyScreen() {
     }catch(e){setMessage(e instanceof Error?e.message:'COULD NOT JOIN ROOM');}finally{setBusy(null);}
   };
   const leave = async()=>{
-    try{if(code){if(isHost)await deleteDoc(roomRef(code));else await updateDoc(roomRef(code),{joiner:null,status:'waiting'});}}
+    try{if(code)await runTransaction(db,async transaction=>{
+      const ref=roomRef(code);const snapshot=await transaction.get(ref);
+      if(!snapshot.exists())return;
+      const current=snapshot.data() as Room;
+      const host=current.creator.uid===uid;
+      if(!host&&current.joiner?.uid!==uid)return;
+      if(current.status==='playing')transaction.update(ref,{[`exits.${host?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'});
+      else if(host)transaction.delete(ref);
+      else transaction.update(ref,{joiner:null,status:'waiting'});
+    });}
     catch{setMessage('COULD NOT LEAVE ROOM. TRY AGAIN.');return;}
     setCode('');setRoom(null);setMode('entry');
   };
   const ready = !!room?.joiner;
+  const goBack = () => { if (busy) return; if (sheet) { setSheet(false); return; }if(code)void leave();else if(mode!=='entry')setMode('entry');else if(router.canGoBack())router.back();else router.replace('/home'); };
+  useAndroidBack(goBack);
   const roomCodeX = 196.5 - (12 + code.length) * 11.5 / 2;
   const titleY = mode==='entry' ? 242 : mode==='create' ? 239 : 238;
   const cards = (p:Player,x:number,label:string)=><View key={label}>
@@ -105,10 +124,10 @@ export default function OnlineLobbyScreen() {
     <Art asset="online_duel_screen/CROWN_BLOCKS.png" x={x+38} y={520} w={17} />
     <Label x={x+60} y={518} w={50} size={14} align="left">{p.crowns}</Label>
   </View>;
-  return <GameCanvas background="online_duel_screen/Sky.png" keyboard>
+  return <GameCanvas background="online_duel_screen/Sky.png" keyboard captureRef={canvasRef} overlay={sheet && <ShareSheet message={`Join my Rock Paper Scissors duel! Room code: ${code}`} capture={captureInvite} onClose={()=>setSheet(false)} />}>
     <BackCloud y={150} />
     <FrontCloud y={690} />
-    {!ready&&<BackButton onPress={()=>code?leave():mode!=='entry'?setMode('entry'):router.canGoBack()?router.back():router.replace('/home')} />}
+    <View ref={backLayer} collapsable={false} testID="capture-hidden" pointerEvents="box-none" style={box(0,0,393,852)}><BackButton onPress={goBack} /></View>
     {ready&&room?.joiner?<Enter key="ready" from="scale">
       <Art asset="online_duel_screen/all_the_stars.png" x={102} y={118} w={188.25} />
       <Art asset="online_duel_screen/room_ready.png" x={2} y={169} w={388.75} />
@@ -117,7 +136,7 @@ export default function OnlineLobbyScreen() {
       {cards(isHost?room.creator:room.joiner,16,'YOU')}{cards(isHost?room.joiner:room.creator,245,'FRIEND')}
       <Label x={163} y={447} w={67} size={28} color="#ffda00" outline={2}>VS</Label>
       <Label x={17} y={605} w={359} size={12}>{isHost?'You are the host':'Waiting for host to start...'}</Label>
-      <ArtButton asset={isHost?'online_duel_screen/start_match_button.png':'online_duel_screen/leave_room_button.png'} x={44} y={661} w={300.25} title={isHost?'START MATCH':'LEAVE ROOM'} onPress={async()=>{if(!isHost){await leave();return;}try{await updateDoc(roomRef(code),{status:'playing'});}catch{setMessage('COULD NOT START MATCH');}}} />
+      <ArtButton asset={isHost?'online_duel_screen/start_match_button.png':'online_duel_screen/leave_room_button.png'} x={44} y={661} w={300.25} title={isHost?'START MATCH':'LEAVE ROOM'} onPress={async()=>{if(!isHost){await leave();return;}try{if(!(await startRoomMatch(code,uid)))setMessage('YOUR FRIEND LEFT THE ROOM');}catch{setMessage('COULD NOT START MATCH');}}} />
     </Enter>:<Enter key={mode}>
       <HeaderDecor title="online_duel_screen/online_duel_vector.png" x={44} y={titleY} w={312} rockX={9} rockY={titleY-46} paperX={335} paperY={titleY+50} scissorsX={54} scissorsY={titleY+90} />
       {mode==='entry'?<>
@@ -130,8 +149,10 @@ export default function OnlineLobbyScreen() {
         <Label x={60} y={384.5} w={273} size={12} color="#ffda00">ROOM CODE</Label>
         <Art asset="online_duel_screen/room_input_box.png" x={46} y={446} w={306.25} />
         <Label x={65} y={471} w={269} size={20} color="#ffda00" outline={2}>{code}</Label>
+        <View ref={buttonLayer} collapsable={false} testID="capture-hidden" pointerEvents="box-none" style={box(0,0,393,852)}>
         <ArtButton asset="online_duel_screen/copy_button.png" x={46} y={538} w={144.25} accessibilityLabel={copied?'COPIED':'COPY'} onPress={()=>{Clipboard.setString(code);setCopied(true);}}><Art asset="online_duel_screen/copy_icon.png" x={17} y={16} w={33} /><Enter key={String(copied)} from="fade" duration={180}><Label x={40} y={27} w={104} size={copied?13:15}>{copied?'COPIED':'COPY'}</Label></Enter></ArtButton>
         <ArtButton asset="online_duel_screen/share_button.png" x={208} y={538} w={144.25} accessibilityLabel="SHARE" onPress={()=>setSheet(true)}><Art asset="online_duel_screen/share_icon.png" x={8} y={22} w={38} /><Label x={40} y={27} w={104} size={15}>SHARE</Label></ArtButton>
+        </View>
         <Label x={27} y={634} w={339} size={12}>Waiting for player...</Label>
       </>:<>
         <Label x={60} y={384} w={273} size={12} color="#34a5fb">JOIN ROOM</Label>
@@ -145,6 +166,5 @@ export default function OnlineLobbyScreen() {
     </Enter>}
     {!!message&&<Label x={18} y={747} w={357} h={70} size={10} color="#ffda00">{message}</Label>}
     {(busy==='joining'||busy==='entering')&&<><Dimmer/><Enter key={busy} from="scale"><Art asset={busy==='joining'?'online_duel_screen/1v1_box.png':'online_duel_screen/entering_match_box.png'} x={15.5} y={349} w={362}/></Enter></>}
-    {sheet && <ShareSheet title="INVITE A FRIEND" message={`Join my Rock Paper Scissors duel! Room code: ${code}`} onClose={()=>setSheet(false)} />}
   </GameCanvas>;
 }

@@ -1,20 +1,236 @@
 rules_version = '2';
-// Online duel rooms. Players must be signed in; only the host creates or deletes a room,
-// and only its two players (or someone taking the empty second seat) may change it.
+// Online duel rooms are a strict state machine: every update must match one of the transitions below, each player
+// may only touch their own seat, and a round's result is accepted only if it follows from the revealed moves.
+// Moves are hidden by commit-reveal: a player first writes sha256("<move>:<secret>"), and reveals the move and
+// secret only after both commitments are in, so nobody can see or change a move after the other has chosen.
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+
     match /rooms/{roomId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.creator.uid == request.auth.uid;
-      allow update: if request.auth != null && (
-        resource.data.creator.uid == request.auth.uid
-        || (resource.data.joiner != null && resource.data.joiner.uid == request.auth.uid)
-        || (resource.data.joiner == null && request.resource.data.joiner.uid == request.auth.uid)
-      );
-      allow delete: if request.auth != null
-        && resource.data.creator.uid == request.auth.uid;
+      function old() { return resource.data; }
+      function nu() { return request.resource.data; }
+      function changed() { return nu().diff(old()).affectedKeys(); }
+      function isCreator() { return old().creator.uid == me(); }
+      function isJoiner() { return old().joiner != null && old().joiner.uid == me(); }
+      function isPlayer() { return isCreator() || isJoiner(); }
+      function mySeat() { return isCreator() ? 'creator' : 'joiner'; }
+      function otherSeat() { return isCreator() ? 'joiner' : 'creator'; }
+      function otherUid() { return isCreator() ? old().joiner.uid : old().creator.uid; }
+      function playing() { return old().status == 'playing' && old().joiner != null; }
+      function noDisconnect() { return old().get('disconnect', null) == null; }
+      function noExits() { return !old().exits.creatorExited && !old().exits.joinerExited; }
+
+      function validPlayer(p) {
+        return p.keys().hasOnly(['uid', 'username', 'crowns', 'gender', 'score'])
+          && p.uid is string && p.username is string && p.username.size() > 0 && p.username.size() <= 20
+          && p.crowns is int && p.crowns >= 0 && p.score == 0
+          && (!('gender' in p) || p.gender in ['male', 'female']);
+      }
+
+      // ---- the current round --------------------------------------------------------------------------------
+      function roundKey() { return string(old().currentRound); }
+      function oldRound() { return old().roundChoices.get(roundKey(), {}); }
+      function newRound() { return nu().roundChoices.get(roundKey(), {}); }
+      function unsettled() { return !(roundKey() in old().roundWinners); }
+      function onlyThisRound(keys) {
+        return changed().hasOnly(['roundChoices'])
+          && nu().roundChoices.diff(old().roundChoices).affectedKeys().hasOnly([roundKey()])
+          && newRound().diff(oldRound()).affectedKeys().hasOnly(keys);
+      }
+
+      function commitMove() {
+        let seat = mySeat();
+        return isPlayer() && playing() && noDisconnect() && unsettled()
+          && onlyThisRound([seat + 'Commit'])
+          && !((seat + 'Commit') in oldRound())
+          && newRound()[seat + 'Commit'] is string && newRound()[seat + 'Commit'].matches('^[0-9a-f]{64}$');
+      }
+
+      function revealMove() {
+        let seat = mySeat();
+        let r = newRound();
+        return isPlayer() && playing() && unsettled()
+          && onlyThisRound([seat + 'Choice', seat + 'Salt', seat + 'RevealedAt'])
+          && ('creatorCommit' in oldRound()) && ('joinerCommit' in oldRound())
+          && !((seat + 'Choice') in oldRound())
+          && r[seat + 'Choice'] in ['rock', 'paper', 'scissors']
+          && r[seat + 'Salt'] is string && r[seat + 'Salt'].matches('^[0-9a-f]{32,64}$')
+          && r[seat + 'RevealedAt'] == request.time
+          && hashing.sha256(r[seat + 'Choice'] + ':' + r[seat + 'Salt']).toHexString().lower() == oldRound()[seat + 'Commit'];
+      }
+
+      function beats(a, b) {
+        return (a == 'rock' && b == 'scissors') || (a == 'paper' && b == 'rock') || (a == 'scissors' && b == 'paper');
+      }
+      function target() { return old().maxRounds == 5 ? 3 : 2; }
+      // Drawn rounds are replayed: the match ends only when someone reaches the majority.
+      function settledAs(result) {
+        let c = old().creator.score + (result == 'creator' ? 1 : 0);
+        let j = old().joiner.score + (result == 'joiner' ? 1 : 0);
+        let finished = c >= target() || j >= target();
+        return changed().hasOnly(['roundWinners', 'creator', 'joiner', 'status', 'currentRound'])
+          && nu().roundWinners.diff(old().roundWinners).affectedKeys().hasOnly([roundKey()])
+          && nu().roundWinners[roundKey()] == result
+          && nu().creator.diff(old().creator).affectedKeys().hasOnly(['score']) && nu().creator.score == c
+          && nu().joiner.diff(old().joiner).affectedKeys().hasOnly(['score']) && nu().joiner.score == j
+          && nu().status == (finished ? 'finished' : 'playing')
+          && nu().currentRound == (finished ? old().currentRound : old().currentRound + 1);
+      }
+      function settleRound() {
+        let o = oldRound();
+        return isPlayer() && playing() && noDisconnect() && unsettled()
+          && ('creatorChoice' in o) && ('joinerChoice' in o)
+          && settledAs(o.creatorChoice == o.joinerChoice ? 'draw' : (beats(o.creatorChoice, o.joinerChoice) ? 'creator' : 'joiner'));
+      }
+      // A player who has seen the other's reveal and refuses to reveal their own loses the round after 20 seconds.
+      function forfeitRound() {
+        let o = oldRound();
+        let seat = mySeat();
+        let other = otherSeat();
+        return isPlayer() && playing() && unsettled()
+          && ((seat + 'Choice') in o) && ((other + 'Commit') in o) && !((other + 'Choice') in o)
+          && request.time > o[seat + 'RevealedAt'] + duration.value(20, 's')
+          && settledAs(seat);
+      }
+
+      // ---- connection: heartbeat, disconnect window (contract mirrored from src/ui/connectionPolicy.ts) ----------
+      function presenceOk() {
+        return nu().get('presence', {}).diff(old().get('presence', {})).affectedKeys().hasOnly([me()])
+          && (!(me() in nu().get('presence', {}))
+              || (nu().presence[me()].seenAt == request.time && nu().presence[me()].active is bool));
+      }
+      function startedOk() {
+        return !('startedAt' in changed()) || (old().get('startedAt', null) == null && nu().startedAt == request.time);
+      }
+      function otherStale() {
+        let p = old().get('presence', {}).get(otherUid(), null);
+        return p == null
+          ? (old().get('startedAt', null) != null && request.time > old().startedAt + duration.value(15, 's'))
+          : (p.active == false || request.time > p.seenAt + duration.value(15, 's'));
+      }
+      function returnedSince(d) {
+        let p = nu().get('presence', {}).get(d.uid, null);
+        return p != null && p.active == true && p.seenAt > d.since;
+      }
+      function disconnectOk() {
+        return !('disconnect' in changed())
+          || (nu().disconnect == null && old().get('disconnect', null) != null && returnedSince(old().disconnect))
+          || (old().get('disconnect', null) == null && nu().disconnect != null
+              && nu().disconnect.keys().hasOnly(['uid', 'since'])
+              && nu().disconnect.uid == otherUid() && nu().disconnect.since == request.time && otherStale());
+      }
+      function endOk() {
+        return (!('status' in changed()) && !('endedReason' in changed()))
+          || (nu().status == 'finished' && nu().endedReason == 'disconnect'
+              && old().get('disconnect', null) != null && old().disconnect.uid != me()
+              && request.time >= old().disconnect.since + duration.value(30, 's')
+              && !returnedSince(old().disconnect));
+      }
+      function heartbeat() {
+        return isPlayer() && playing()
+          && changed().hasOnly(['presence', 'startedAt', 'disconnect', 'status', 'endedReason'])
+          && presenceOk() && startedOk() && disconnectOk() && endOk();
+      }
+
+      // ---- lobby -------------------------------------------------------------------------------------------------
+      function joinRoom() {
+        return old().status == 'waiting' && old().joiner == null && old().creator.uid != me()
+          && changed().hasOnly(['joiner', 'status'])
+          && nu().status == 'ready' && nu().joiner.uid == me() && validPlayer(nu().joiner);
+      }
+      function guestLeaves() {
+        return isJoiner() && old().status in ['waiting', 'ready']
+          && changed().hasOnly(['joiner', 'status']) && nu().joiner == null && nu().status == 'waiting';
+      }
+      function startMatch() {
+        return isCreator() && old().status == 'ready' && old().joiner != null
+          && changed().hasOnly(['status']) && nu().status == 'playing';
+      }
+
+      // ---- leaving ------------------------------------------------------------------------------------------------
+      function myExitOnly() {
+        return nu().exits.diff(old().exits).affectedKeys().hasOnly([mySeat() + 'Exited'])
+          && nu().exits[mySeat() + 'Exited'] == true;
+      }
+      function quitMatch() {
+        return isPlayer() && playing()
+          && changed().hasOnly(['exits', 'status', 'endedReason']) && myExitOnly()
+          && nu().status == 'finished' && nu().endedReason == 'left';
+      }
+      function exitFinished() {
+        return isPlayer() && old().status == 'finished' && changed().hasOnly(['exits']) && myExitOnly();
+      }
+
+      // ---- rematch -----------------------------------------------------------------------------------------------
+      function requestRematch() {
+        return isPlayer() && old().status == 'finished' && old().joiner != null && noExits()
+          && changed().hasOnly(['rematch'])
+          && nu().rematch.keys().hasOnly(['requestedBy']) && nu().rematch.requestedBy == me()
+          && (old().get('rematch', null) == null || old().rematch.get('deniedBy', null) != null);
+      }
+      function denyRematch() {
+        return isPlayer() && old().get('rematch', null) != null && old().rematch.requestedBy != me()
+          && changed().hasOnly(['rematch'])
+          && nu().rematch.keys().hasOnly(['requestedBy', 'deniedBy'])
+          && nu().rematch.requestedBy == old().rematch.requestedBy && nu().rematch.deniedBy == me();
+      }
+      function acceptRematch() {
+        return isPlayer() && old().status == 'finished' && old().joiner != null && noExits()
+          && old().get('rematch', null) != null && old().rematch.requestedBy != me()
+          && old().rematch.get('deniedBy', null) == null
+          && changed().hasOnly(['status', 'currentRound', 'creator', 'joiner', 'roundChoices', 'roundWinners', 'exits',
+                                'rematch', 'matchId', 'startedAt', 'presence', 'disconnect', 'endedReason'])
+          && nu().status == 'playing' && nu().currentRound == 1
+          && nu().creator.diff(old().creator).affectedKeys().hasOnly(['score']) && nu().creator.score == 0
+          && nu().joiner.diff(old().joiner).affectedKeys().hasOnly(['score']) && nu().joiner.score == 0
+          && nu().roundChoices == {} && nu().roundWinners == {}
+          && nu().exits == {'creatorExited': false, 'joinerExited': false}
+          && nu().rematch == null && nu().matchId == old().get('matchId', 0) + 1
+          && nu().startedAt == request.time && nu().presence == {}
+          && nu().disconnect == null && nu().endedReason == null;
+      }
+
+      // ---- create / read / delete ----------------------------------------------------------------------------------
+      function validNewRoom() {
+        let d = request.resource.data;
+        return roomId.matches('^[0-9]{6}$') && d.roomId == roomId
+          && d.keys().hasOnly(['roomId', 'status', 'maxRounds', 'currentRound', 'creator', 'joiner', 'roundChoices',
+                               'roundWinners', 'exits', 'createdAt', 'matchId', 'expireAt'])
+          && d.creator.uid == me() && validPlayer(d.creator)
+          && d.status == 'waiting' && d.joiner == null && d.maxRounds in [3, 5] && d.currentRound == 1
+          && d.roundChoices == {} && d.roundWinners == {}
+          && d.exits == {'creatorExited': false, 'joinerExited': false}
+          && d.get('matchId', 0) == 0
+          // Rooms carry an expiry for Firestore's TTL clean-up; it cannot be pushed far into the future.
+          && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt < request.time + duration.value(2, 'd');
+      }
+
+      // Get one room by its code (joining needs it); nobody can list every room.
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn() && validNewRoom();
+      // Route on the fields a write touches, so each request checks only the one or two transitions it could be
+      // (checking all of them would run past Firestore's 1000-expressions-per-request limit).
+      function route() {
+        let c = changed();
+        return c.hasAny(['matchId']) ? acceptRematch()
+          : c.hasOnly(['roundChoices']) ? (commitMove() || revealMove())
+          : c.hasAny(['roundWinners']) ? (settleRound() || forfeitRound())
+          : c.hasAny(['exits']) ? (c.hasOnly(['exits']) ? exitFinished() : quitMatch())
+          : c.hasOnly(['rematch']) ? (requestRematch() || denyRematch())
+          : c.hasAny(['presence', 'disconnect', 'startedAt', 'endedReason']) ? heartbeat()
+          : c.hasOnly(['status']) ? startMatch()
+          : c.hasOnly(['joiner', 'status']) ? (joinRoom() || guestLeaves())
+          : false;
+      }
+      allow update: if signedIn() && route();
+      // The host can always close the room; the guest may delete a finished room the host has already left.
+      allow delete: if signedIn() && (isCreator() || (isJoiner() && old().status == 'finished' && old().exits.creatorExited));
     }
+
     // Unique usernames: one document per lowercased name, holding only the owner's uid. Anyone may check
     // whether a name is free; players may only claim a free, valid name for themselves and release their own.
     match /usernames/{name} {
@@ -24,6 +240,18 @@ service cloud.firestore {
         && name.matches('^[a-z0-9_]{3,12}$');
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid;
+    }
+
+    // The player's profile (name, avatar, win streak), so it follows them to a new phone. Owner only.
+    match /profiles/{uid} {
+      allow read, delete: if signedIn() && me() == uid;
+      allow create, update: if signedIn() && me() == uid
+        && request.resource.data.keys().hasOnly(['username', 'gender', 'winStreak', 'updatedAt'])
+        && request.resource.data.username is string
+        && request.resource.data.username.size() > 0 && request.resource.data.username.size() <= 20
+        && request.resource.data.gender in ['male', 'female']
+        && request.resource.data.winStreak is int && request.resource.data.winStreak >= 0
+        && request.resource.data.updatedAt == request.time;
     }
   }
 }
