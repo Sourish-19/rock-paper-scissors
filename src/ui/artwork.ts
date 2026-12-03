@@ -230,6 +230,9 @@ export const artwork = {
   "share_screen/sms.png": { source: require("../../assets/share_screen/sms.png"), width: 184, height: 184 },
   "share_screen/more.png": { source: require("../../assets/share_screen/more.png"), width: 184, height: 184 },
   "share_screen/copy.png": { source: require("../../assets/share_screen/copy.png"), width: 184, height: 184 },
+  // Exact 4x reductions of left_pillar.png / right_pillar.png (7680 px is above many phones' texture limit).
+  "share_screen/left_pillar_1920.png": { source: require("../../assets/share_screen/left_pillar_1920.png"), width: 160, height: 1920 },
+  "share_screen/right_pillar_1920.png": { source: require("../../assets/share_screen/right_pillar_1920.png"), width: 168, height: 1920 },
   "victory_defeat_draw_screen_online_duel_match/accept_button.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/accept_button.png"), width: 673, height: 289 },
   "victory_defeat_draw_screen_online_duel_match/Blue Balloon.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/Blue Balloon.png"), width: 433, height: 529 },
   "victory_defeat_draw_screen_online_duel_match/cloud_1.png": { source: require("../../assets/victory_defeat_draw_screen_online_duel_match/cloud_1.png"), width: 1280, height: 600 },

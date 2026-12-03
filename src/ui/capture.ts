@@ -10,16 +10,16 @@ export type CaptureDetails = { id: string; filename: string; message: string };
 export type ImageAttachment = { uri: string; filename: string };
 
 /** Snapshot the mounted canvas immediately, without replaying animations. */
-export async function captureScreen(ref: RefObject<View | null>, excluded?: RefObject<View | null> | RefObject<View | null>[]) {
+export async function captureScreen(ref: RefObject<View | null>, excluded?: RefObject<View | null> | RefObject<View | null>[], size?: { width: number; height: number }) {
   if (!ref.current) throw new Error('Nothing to capture');
   let uri: string;
   // On web, layers marked testID="capture-hidden" are left out of the snapshot instead.
-  if (Platform.OS === 'web') uri = await captureWebCanvas(ref.current as unknown as HTMLElement);
+  if (Platform.OS === 'web') uri = await captureWebCanvas(ref.current as unknown as HTMLElement, size?.width);
   else {
     // Hide only the button layers. Keep the mounted clouds/characters and their animations intact.
     const hidden = excluded ? Array.isArray(excluded) ? excluded : [excluded] : [];
     hidden.forEach(layer => layer.current?.setNativeProps({style:{opacity:0}}));
-    try { uri = await captureRef(ref, { format:'png',quality:1,result:'tmpfile',width:786,height:1704 }); }
+    try { uri = await captureRef(ref, { format:'png',quality:1,result:'tmpfile',...(size ?? {width:786,height:1704}) }); }
     finally { hidden.forEach(layer => layer.current?.setNativeProps({style:{opacity:1}})); }
   }
   if (!uri || (Platform.OS === 'web' && !uri.startsWith('data:image/png;base64,'))) throw new Error('Canvas is not visible');

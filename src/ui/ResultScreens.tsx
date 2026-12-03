@@ -184,6 +184,27 @@ export function OnlineResultScreen() {
   </GameCanvas>;
 }
 
+/**
+ * Instagram story frame from Game UI/instagram_dimensions_with_clouds_share_screen.png (4320 x 7680, 9:16):
+ * the phone-in-hand page at full height in the middle, gold pillars on both edges and two clouds in front.
+ * Units are canvas points (852 = full height); pillar widths are 640 and 672 px of 7680.
+ */
+const STORY = { width: 852*9/16, height: 852, leftPillar: 852*640/7680, rightPillar: 852*672/7680 };
+const STORY_SCALE = 393/STORY.width;
+const STORY_PNG = { width: 1080, height: 1920 };
+
+/** Sky, the captured result inside the phone, and the hand, laid out on the 393 x 852 canvas (scaled by s). */
+function PhoneInHand({shareImage,x=0,s=1,label=false,onImage,onHand,onError}: {shareImage:string;x?:number;s?:number;label?:boolean;onImage?:()=>void;onHand?:()=>void;onError:()=>void}) {
+  const at=(bx:number,by:number,w:number,h:number) => box(x+bx*s,by*s,w*s,h*s);
+  return <>
+    <Art asset="general/Sky.png" x={x} y={0} w={393*s} h={852*s} />
+    <View pointerEvents="none" style={[at(28,60,343,754),{overflow:'hidden'}]}>
+      <Image source={{uri:shareImage}} resizeMode="contain" fadeDuration={0} accessible={label} accessibilityLabel={label ? 'Captured match result' : undefined} onLoad={onImage} onError={onError} style={{width:343*s,height:754*s}} />
+    </View>
+    <Image source={localSource(artwork['share_screen/mobile_hand.png'].source as number)} fadeDuration={0} resizeMode="contain" onLoad={onHand} onError={onError} style={at(-1,14,395,395*3351/1580)} />
+  </>;
+}
+
 function ResultShareContent({shareImage,shareDetails,onClose}: {shareImage:string | null;shareDetails:CaptureDetails;onClose:()=>void}) {
   const valid=!!shareImage;
   useEffect(() => {
@@ -201,26 +222,37 @@ function ResultShareContent({shareImage,shareDetails,onClose}: {shareImage:strin
     if (!valid || !resultLoaded || !handLoaded) return;
     let disposed=false;
     let uri:string | null=null;
-    // Both raster layers are decoded before capturing; the dialog/back button are siblings.
-    const timer=setTimeout(() => {
-      void captureScreen(frameRef).then(value => {
-        uri=value;
-        if(disposed) releaseImage(value); else setFramed(value);
-      }).catch(() => {if(!disposed)setFrameError(true);});
-    },100);
+    let timer:ReturnType<typeof setTimeout>;
+    // Raster layers are decoded before capturing; the dialog/back button are siblings.
+    // Bundled pillars/clouds may still be decoding on the first try, so retry briefly before giving up.
+    const attempt=(left:number) => {
+      timer=setTimeout(() => {
+        void captureScreen(frameRef,undefined,STORY_PNG).then(value => {
+          uri=value;
+          if(disposed) releaseImage(value); else setFramed(value);
+        }).catch(() => {if(disposed)return; if(left>0)attempt(left-1); else setFrameError(true);});
+      },left===3 ? 100 : 400);
+    };
+    attempt(3);
     return () => {disposed=true;clearTimeout(timer);releaseImage(uri);};
   },[valid,resultLoaded,handLoaded,retry]);
+  const S=STORY_SCALE;
   return <View pointerEvents="box-none" style={box(0,0,393,852)}>
     {valid && <>
-    <View ref={frameRef} collapsable={false} testID="framed-result-capture" style={[box(0,0,393,852),{overflow:'hidden'}]}>
-    <Art asset="general/Sky.png" x={0} y={0} w={393} h={852} />
-    {valid && !broken ? <View pointerEvents="none" testID="result-image-preview" style={[box(28,60,343,754),{overflow:'hidden'}]}>
-      <Image source={{uri:shareImage!}} resizeMode="contain" fadeDuration={0} accessible accessibilityLabel="Captured match result" onLoad={() => setResultLoaded(true)} onError={() => setBroken(true)} style={{width:343,height:754}} />
-    </View> : null}
-    <Image source={localSource(artwork['share_screen/mobile_hand.png'].source as number)} fadeDuration={0} resizeMode="contain" onLoad={() => setHandLoaded(true)} onError={() => setBroken(true)} style={box(-1,14,395,395*3351/1580)} />
+    {/* The shared PNG: a 9:16 story frame, drawn under the on-screen preview (which covers it completely). */}
+    <View ref={frameRef} collapsable={false} testID="framed-result-capture" style={[box(0,0,393,STORY.height*S),{overflow:'hidden',backgroundColor:'#0087ed'}]}>
+      <PhoneInHand shareImage={shareImage!} x={(STORY.width-393)/2*S} s={S} onImage={() => setResultLoaded(true)} onHand={() => setHandLoaded(true)} onError={() => setBroken(true)} />
+      <Art asset="share_screen/left_pillar_1920.png" x={0} y={0} w={STORY.leftPillar*S} h={STORY.height*S} stretch />
+      <Art asset="share_screen/right_pillar_1920.png" x={(STORY.width-STORY.rightPillar)*S} y={0} w={STORY.rightPillar*S} h={STORY.height*S} stretch />
+      <Art asset="general/cloud_2.png" x={-96.62*S} y={97.18*S} w={198.8*S} flip />
+      <Art asset="general/cloud_1.png" x={381.6*S} y={583.5*S} w={276.9*S} flip />
     </View>
-    <BackButton onPress={onClose} />
+    {/* What the player sees behind the share sheet: the phone-in-hand page at full screen. */}
+    <View pointerEvents="none" testID="result-image-preview" style={[box(0,0,393,852),{overflow:'hidden'}]}>
+      <PhoneInHand shareImage={shareImage!} label onError={() => setBroken(true)} />
+    </View>
     </>}
+    {valid && <BackButton onPress={onClose} />}
     <ShareSheet message={shareDetails.message} image={{uri:framed ?? '',filename:shareDetails.filename}} preparing={!framed} preparationError={frameError || broken} onRetry={() => {setFrameError(false);setRetry(n => n+1);}} onClose={onClose} />
   </View>;
 }

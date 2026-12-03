@@ -1,5 +1,5 @@
 /** Browser rasterization of the mounted canvas. No result components are re-rendered. */
-export async function captureWebCanvas(source: HTMLElement): Promise<string> {
+export async function captureWebCanvas(source: HTMLElement, outputWidth?: number): Promise<string> {
   const rect = source.getBoundingClientRect();
   if (!rect.width || !rect.height) throw new Error('Canvas is not visible');
   const clone = source.cloneNode(true) as HTMLElement;
@@ -75,7 +75,7 @@ export async function captureWebCanvas(source: HTMLElement): Promise<string> {
     bitmap.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
   });
   const canvas=document.createElement('canvas');
-  const ratio=window.devicePixelRatio || 1;
+  const ratio=outputWidth ? outputWidth/rect.width : window.devicePixelRatio || 1;
   canvas.width=Math.round(rect.width*ratio); canvas.height=Math.round(rect.height*ratio);
   const context=canvas.getContext('2d');
   if (!context) throw new Error('Canvas unavailable');
