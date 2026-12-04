@@ -40,6 +40,32 @@ function FloatingCrumble({ asset, x, y, w, amplitude, period, phase }: { asset: 
   return <Hover offset={offset}><Art asset={asset} x={x} y={y} w={w} /></Hover>;
 }
 
+/**
+ * A defeat balloon (the counterpart of the victory stars' burst). It floats up from `rise` points below its
+ * designed spot, out from behind the character (`index` staggers the balloons), then keeps bobbing on its string
+ * in whole pixels, each on its own rhythm. Still at its designed spot when `animate` is false (share preview).
+ */
+export function FloatingBalloon({ asset, x, y, w, index = 0, rise = 170, animate = true }: { asset: Artwork; x: number; y: number; w: number; index?: number; rise?: number; animate?: boolean }) {
+  const h = w * artwork[asset].height / artwork[asset].width;
+  const [progress] = useState(() => new Animated.Value(animate ? 0 : 1));
+  useEffect(() => {
+    if (!animate) return;
+    progress.setValue(0);
+    const run = Animated.sequence([
+      Animated.delay(300 + index * 220),
+      Animated.timing(progress, { toValue: 1, duration: 1200, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== 'web' }),
+    ]);
+    run.start();
+    return () => run.stop();
+  }, [progress, index, animate]);
+  const bob = useHover({ amplitude: animate ? 4 : 0, period: 2600 + index * 450, phase: index * 0.31 });
+  return <Animated.View pointerEvents="none" style={[box(x, y, w, h), { pointerEvents: 'none',
+    opacity: progress.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
+    transform: [{ translateY: Animated.add(progress.interpolate({ inputRange: [0, 1], outputRange: [rise, 0] }), bob) }] }]}>
+    <Art asset={asset} x={0} y={0} w={w} />
+  </Animated.View>;
+}
+
 /** The onboarding island and everything standing on it, hovering gently (a separate component so it can use hooks inside the canvas). */
 export function HoveringIsland({ children }: { children: ReactNode }) {
   const offset = useHover({ amplitude: 2, period: 3600 });

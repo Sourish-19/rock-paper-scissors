@@ -42,6 +42,10 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
   const bottomPipY=(i:number)=>663-i*36;
   // Drawn rounds are replayed and take no pip: the pips count decided rounds only.
   const decided=history.filter(mark=>mark!=='draw');
+  // The draw box's own text ("one more round, first to score wins") is only true when both players are one point
+  // from winning; any other draw just replays the round.
+  const toWin=Math.ceil(maxRounds/2);
+  const decider=decided.filter(m=>m==='win').length===toWin-1&&decided.filter(m=>m==='lose').length===toWin-1;
   // Retract into the screen edges on each beat, then return to the resting pose.
   // Sleeves stay beyond the physical viewport instead of lifting away and exposing a gap.
   const [pump]=useState(()=>new Animated.Value(0));
@@ -91,6 +95,13 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
       <Dimmer/>
       <Enter from="scale">
         <Art asset={result==='draw'?'game_screen/draw_state.png':'game_screen/round_result.png'} x={15.5} y={349} w={362}/>
+        {result==='draw'&&!decider&&<View style={[box(41,410,311,66),{backgroundColor:'#ffda00'}]}>
+          <Label x={0} y={6} w={311} h={26} size={14}>NO POINT THIS ROUND,</Label>
+          {/* The pixel font is monospaced (one glyph = font size wide), so "AGAIN!" is placed after "PLAY IT " to
+              take the orange accent, as "WINS!" does in the decider box. */}
+          <Label x={57.5} y={36} w={112} h={26} size={14} align="left">PLAY IT</Label>
+          <Label x={169.5} y={36} w={84} h={26} size={14} align="left" color="#efa900">AGAIN!</Label>
+        </View>}
         {result==='lose'&&<View style={[box(36,422,321,43),{backgroundColor:'#ffda00'}]}><Label x={0} y={4} w={321} h={40} size={15}>ONE POINT TO {opponentName==='BOT'?'BOT':'FRIEND'}</Label></View>}
       </Enter>
     </>}

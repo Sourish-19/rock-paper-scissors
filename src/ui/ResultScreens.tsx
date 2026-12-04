@@ -5,7 +5,7 @@ import { onSnapshot, runTransaction, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
 import { AnchorBottom, Art, ArtButton, BackButton, Dimmer, GameCanvas, HeaderDecor, Label, box, Enter } from './primitives';
-import { BackCloud, BurstSprite, FrontCloud, useBurst } from './motion';
+import { BackCloud, BurstSprite, FloatingBalloon, FrontCloud, useBurst } from './motion';
 import { ShareSheet } from './ShareSheet';
 import { captureScreen, releaseImage, type CaptureDetails } from './capture';
 import { useResultCapture } from './useResultCapture';
@@ -36,6 +36,13 @@ function SoloArtwork({ outcome, sharing = false }: { outcome: Outcome; sharing?:
   </>;
   return <>
     {!sharing && <BackCloud y={380} />}
+    {/* Defeat balloons float up from behind the podium and the character, then bob (still in the share preview).
+        Settled, they end above the podium, so drawing them under it hides nothing of the design. */}
+    {outcome === 'lose' && <>
+      <FloatingBalloon asset={asset(folder,'Green Balloon')} x={52} y={336} w={108.25} index={0} animate={!sharing} />
+      <FloatingBalloon asset={asset(folder,'Blue Balloon')} x={264} y={542} w={108.25} index={1} animate={!sharing} />
+      <FloatingBalloon asset={asset(folder,'Red Balloon')} x={22} y={558} w={108.25} index={2} animate={!sharing} />
+    </>}
     <Art asset={asset(folder,outcome === 'win' ? 'Victory Stadium' : 'Defeated Stadium')} x={71} y={699} w={243} />
     {stars('back')}
     <Art asset={asset(folder,character)} x={female || outcome !== 'win' ? 86 : 81} y={427} h={315} />
@@ -43,12 +50,7 @@ function SoloArtwork({ outcome, sharing = false }: { outcome: Outcome; sharing?:
       <Art asset={asset(folder,'CROWN_BLOCKS')} x={150} y={389} w={83} />
       {stars('front')}
     </>}
-    {outcome === 'lose' && <>
-      <Art asset={asset(folder,'Group 33')} x={116} y={388} w={161.75} />
-      <Art asset={asset(folder,'Green Balloon')} x={52} y={336} w={108.25} />
-      <Art asset={asset(folder,'Blue Balloon')} x={264} y={542} w={108.25} />
-      <Art asset={asset(folder,'Red Balloon')} x={22} y={558} w={108.25} />
-    </>}
+    {outcome === 'lose' && <Art asset={asset(folder,'Group 33')} x={116} y={388} w={161.75} />}
     {!sharing && <FrontCloud x={-198} y={654} flip={false} />}
   </>;
 }
@@ -73,11 +75,16 @@ function OnlineArtwork() {
       <BurstSprite progress={bursts[2]} layer={layer} asset={asset(onlineFolder,'STAR BLOCKS-2')} x={x+154} y={610} w={30} from={from} />
     </>;
     return <React.Fragment key={player.uid}>
+      {!won && !draw && <>
+        <FloatingBalloon asset={asset(onlineFolder,'Green Balloon')} x={x+1} y={420} w={65} index={0} rise={110} />
+        <FloatingBalloon asset={asset(onlineFolder,'Red Balloon')} x={x-18} y={577} w={65} index={1} rise={110} />
+        <FloatingBalloon asset={asset(onlineFolder,'Blue Balloon')} x={x+142} y={573} w={65} index={2} rise={110} />
+      </>}
       <Art asset={asset(onlineFolder,won ? "victor's_stadium" : "defeated's_stadium")} x={x} y={won ? 635 : 666} w={170.25} />
       {stars('back')}
       <Art asset={character} x={x+(won?11:12)} y={y} h={220} />
       {won && <><Art asset={asset(onlineFolder,'CROWN_BLOCKS')} x={x+51} y={411} w={74} />{stars('front')}</>}
-      {!won && !draw && <><Art asset={asset(onlineFolder,'clown')} x={x+39} y={453} w={100} /><Art asset={asset(onlineFolder,'Green Balloon')} x={x+1} y={420} w={65} /><Art asset={asset(onlineFolder,'Red Balloon')} x={x-18} y={577} w={65} /><Art asset={asset(onlineFolder,'Blue Balloon')} x={x+142} y={573} w={65} /></>}
+      {!won && !draw && <Art asset={asset(onlineFolder,'clown')} x={x+39} y={453} w={100} />}
       <Label x={x-5} y={803} w={180} size={15} color={won?'#ffdf00':'#b69c8d'} outline={2}>{player.username.toUpperCase()}</Label>
     </React.Fragment>;
   })}<FrontCloud x={-198} y={654} flip={false} /></AnchorBottom>;
@@ -191,17 +198,25 @@ export function OnlineResultScreen() {
  */
 const STORY = { width: 852*9/16, height: 852, leftPillar: 852*640/7680, rightPillar: 852*672/7680 };
 const STORY_SCALE = 393/STORY.width;
+// The hand artwork is cut off at its left (fingers) and right (wrist) edges, and the pillar shafts are exactly 393pt
+// apart, so at 100% the fingers sit flush with the left shaft and the palm flush with the bottom edge, and phone
+// rounding opened 1px slivers of sky there. 2% larger, centred and anchored 3pt below the frame, the fingers and
+// wrist tuck ~3pt under the shafts and the palm runs off the bottom.
+// HAND_TOP_GAP moves it down to leave sky above the phone; the palm simply runs further off the bottom.
+const HAND_K = 1.02, HAND_TOP_GAP = 25;
+const HAND_X = STORY.width/2 - 196.5*HAND_K, HAND_Y = 855 + HAND_TOP_GAP - (14+395*3351/1580)*HAND_K;
 const STORY_PNG = { width: 1080, height: 1920 };
 
 /** Sky, the captured result inside the phone, and the hand, laid out on the 393 x 852 canvas (scaled by s). */
-function PhoneInHand({shareImage,x=0,s=1,label=false,onImage,onHand,onError}: {shareImage:string;x?:number;s?:number;label?:boolean;onImage?:()=>void;onHand?:()=>void;onError:()=>void}) {
-  const at=(bx:number,by:number,w:number,h:number) => box(x+bx*s,by*s,w*s,h*s);
+function PhoneInHand({shareImage,x=0,y=0,s=1,sky=true,label=false,onImage,onHand,onError}: {shareImage:string;x?:number;y?:number;s?:number;sky?:boolean;label?:boolean;onImage?:()=>void;onHand?:()=>void;onError:()=>void}) {
+  const at=(bx:number,by:number,w:number,h:number) => box(x+bx*s,y+by*s,w*s,h*s);
   return <>
-    <Art asset="general/Sky.png" x={x} y={0} w={393*s} h={852*s} />
+    {sky && <Art asset="general/Sky.png" x={x} y={y} w={393*s} h={852*s} />}
     <View pointerEvents="none" style={[at(28,60,343,754),{overflow:'hidden'}]}>
       <Image source={{uri:shareImage}} resizeMode="contain" fadeDuration={0} accessible={label} accessibilityLabel={label ? 'Captured match result' : undefined} onLoad={onImage} onError={onError} style={{width:343*s,height:754*s}} />
     </View>
-    <Image source={localSource(artwork['share_screen/mobile_hand.png'].source as number)} fadeDuration={0} resizeMode="contain" onLoad={onHand} onError={onError} style={at(-1,14,395,395*3351/1580)} />
+    {/* Stretched, not "contain"-fitted: Android rounds the box to device pixels and "contain" then shrinks the art. */}
+    <Image source={localSource(artwork['share_screen/mobile_hand.png'].source as number)} fadeDuration={0} resizeMode="stretch" onLoad={onHand} onError={onError} style={at(-1,14,395,395*3351/1580)} />
   </>;
 }
 
@@ -241,7 +256,9 @@ function ResultShareContent({shareImage,shareDetails,onClose}: {shareImage:strin
     {valid && <>
     {/* The shared PNG: a 9:16 story frame, drawn under the on-screen preview (which covers it completely). */}
     <View ref={frameRef} collapsable={false} testID="framed-result-capture" style={[box(0,0,393,STORY.height*S),{overflow:'hidden',backgroundColor:'#0087ed'}]}>
-      <PhoneInHand shareImage={shareImage!} x={(STORY.width-393)/2*S} s={S} onImage={() => setResultLoaded(true)} onHand={() => setHandLoaded(true)} onError={() => setBroken(true)} />
+      {/* One sky for the whole frame (the phone-in-hand's own sky would leave a seam above it). */}
+      <Art asset="general/Sky.png" x={0} y={0} w={STORY.width*S} h={STORY.width*852/393*S} />
+      <PhoneInHand shareImage={shareImage!} x={HAND_X*S} y={HAND_Y*S} s={HAND_K*S} sky={false} onImage={() => setResultLoaded(true)} onHand={() => setHandLoaded(true)} onError={() => setBroken(true)} />
       <Art asset="share_screen/left_pillar_1920.png" x={0} y={0} w={STORY.leftPillar*S} h={STORY.height*S} stretch />
       <Art asset="share_screen/right_pillar_1920.png" x={(STORY.width-STORY.rightPillar)*S} y={0} w={STORY.rightPillar*S} h={STORY.height*S} stretch />
       <Art asset="general/cloud_2.png" x={-96.62*S} y={97.18*S} w={198.8*S} flip />

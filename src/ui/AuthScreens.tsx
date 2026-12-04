@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { Platform } from 'react-native';
 import { useRouter } from 'expo-router';
-import { createUserWithEmailAndPassword, GoogleAuthProvider, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, updateProfile, type User } from 'firebase/auth';
+import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, updateProfile, type User } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { GoogleSignInCancelled, GoogleSignInUnavailable, signInWithGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, ArtworkDialog, GameCanvas, HeaderDecor, Label, PixelInput, TextLink } from './primitives';
 import { claimExistingUsername, isUsernameAvailable, reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
@@ -66,10 +66,18 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     catch (e) { showFailure(e); } finally { setBusy(false); }
   };
   const google = async () => {
-    if (Platform.OS !== 'web') { setDialog({art:'authentiction_screen/missing_info.png',title:'GOOGLE SIGN IN',body:'USE EMAIL SIGN IN\nON THIS DEVICE.'}); return; }
     setBusy(true);
-    try { const result = await signInWithPopup(auth,new GoogleAuthProvider()); acceptUser(result.user); router.replace('/home'); }
-    catch (e) { showFailure(e); } finally { setBusy(false); }
+    try { acceptUser(await signInWithGoogle()); router.replace('/home'); }
+    catch (e) {
+      if (e instanceof GoogleSignInCancelled) return;
+      // Expo Go (no native module) or a phone without Google Play services.
+      if (e instanceof GoogleSignInUnavailable) { setDialog({art:'authentiction_screen/missing_info.png',title:'GOOGLE SIGN IN',body:'USE EMAIL SIGN IN\nON THIS DEVICE.'}); return; }
+      const code = String((e as { code?: unknown }).code ?? '');
+      // Firebase errors keep their usual dialogs; Google's own errors (e.g. an unregistered signing key) and a
+      // rejected Google token are not about the player's password.
+      if (code.startsWith('auth/') && code !== 'auth/invalid-credential') showFailure(e);
+      else setDialog({art:'authentiction_screen/missing_info.png',title:'GOOGLE SIGN IN',body:'GOOGLE SIGN IN IS NOT\nAVAILABLE RIGHT NOW.'});
+    } finally { setBusy(false); }
   };
   return <GameCanvas background="authentiction_screen/Sky.png" keyboard>
     <BackCloud y={150} />

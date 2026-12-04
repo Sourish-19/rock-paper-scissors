@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "997687220059",
+    "project_id": "rock-paper-scissors-8e52b",
+    "storage_bucket": "rock-paper-scissors-8e52b.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:997687220059:android:7de95bbd7d324d50b86c7e",
+        "android_client_info": {
+          "package_name": "com.sou19.rockpaperscissors"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "997687220059-sht2usjplsc2j6pf285me1k485nd2jqh.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD7Wh2om-ZzDWUG6CHVXPA7UsZgzsRdn5I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "997687220059-sht2usjplsc2j6pf285me1k485nd2jqh.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

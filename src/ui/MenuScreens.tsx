@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { deleteUser, EmailAuthProvider, GoogleAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, signOut, updateProfile } from 'firebase/auth';
+import { deleteUser, EmailAuthProvider, reauthenticateWithCredential, signOut, updateProfile } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { GoogleSignInCancelled, GoogleSignInUnavailable, reauthenticateWithGoogle, signOutOfGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, box, CANVAS, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
@@ -269,6 +270,7 @@ export function LogoutScreen() {
     setBusy(true);
     try {
       await signOut(auth);
+      await signOutOfGoogle();
       setUserSession(null);
       resetScore();
       router.dismissAll();
@@ -298,7 +300,7 @@ export function LogoutScreen() {
 
 /**
  * Permanently deletes the signed-in account (store requirement). Firebase only deletes an account after a recent
- * sign-in, so the player confirms with their password (or the Google popup on web). The username is freed first:
+ * sign-in, so the player confirms with their password (or by picking their Google account again). The username is freed first:
  * once the account is gone, nobody may release its reservation any more.
  */
 export function DeleteAccountScreen() {
@@ -319,18 +321,22 @@ export function DeleteAccountScreen() {
     setBusy(true); setMessage('');
     try {
       if (usesPassword) await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email ?? '', password));
-      else if (Platform.OS === 'web') await reauthenticateWithPopup(current, new GoogleAuthProvider());
+      else await reauthenticateWithGoogle(current);
       const name = current.displayName || useGameStore.getState().userProfile.username;
       await releaseUsername(name, current.uid).catch(() => {});
       await deleteSavedProfile(current.uid).catch(() => {});
       await deleteUser(current);
+      await signOutOfGoogle();
       useGameStore.getState().forgetAccount(current.uid);
       router.dismissAll();
       router.replace('/login');
     } catch (e) {
       deleting.current = false;
       setBusy(false);
+      if (e instanceof GoogleSignInCancelled) { setMessage(''); return; }
+      if (e instanceof GoogleSignInUnavailable) { setMessage('GOOGLE SIGN IN IS NOT AVAILABLE HERE.'); return; }
       const code = (e as { code?: string }).code;
+      if (code === 'auth/user-mismatch') { setMessage('PICK THE GOOGLE ACCOUNT YOU PLAY WITH.'); return; }
       if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') setMessage('WRONG PASSWORD. TRY AGAIN.');
       else if (code === 'auth/too-many-requests') setMessage('TOO MANY TRIES. WAIT A MINUTE.');
       else if (code === 'auth/network-request-failed') router.push({ pathname: '/no-internet', params: { returnTo: '/delete-account' } });
