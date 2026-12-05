@@ -3,7 +3,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, getDocs, collection, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, getDocs, collection, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
+// The app's own room-code helpers (a dependency-free .ts file; test-rules.mjs runs node with --experimental-strip-types).
+import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from '../src/ui/roomCode.ts';
 
 const env = await initializeTestEnvironment({
   projectId: 'rps-rules-test',
@@ -201,6 +203,39 @@ await allow('the guest leaving an expired lobby', () => updateDoc(room(GUEST, '1
 const { expireAt: _dropped, ...noExpiry } = playingRoom('100073');
 await seed('100073', noExpiry);
 await deny('playing in a room with no expiry at all (treated as expired)', () => updateDoc(room(HOST, '100073'), { 'roundChoices.1.creatorCommit': commitOf('rock', secret()) }));
+
+// ---------------------------------------------------------------- room codes: CSPRNG generator, retry when a code is taken
+await test('room codes are always six digits (100000-999999)', async () => {
+  for (let i = 0; i < 5000; i++) {
+    const code = roomCodeFrom(randomBytes);
+    if (!ROOM_CODE_PATTERN.test(code) || Number(code) < 100000) throw new Error('bad code ' + code);
+  }
+});
+await test('room creation retries past a live room, a seated room and an expired room', async () => {
+  await seed('300001', newRoom('300001'));                                                  // live, waiting: readable, exists
+  await seed('300002', playingRoom('300002'));                                              // seated: read refused
+  await seed('300003', newRoom('300003', { expireAt: ago(3600) }));                         // expired, never deleted: read refused
+  const codes = ['300001', '300002', '300003', '300004'];
+  const tried = [];
+  const me = db(OUTSIDER);
+  const created = await claimFreshCode(() => codes[tried.length], async candidate => {
+    tried.push(candidate);
+    // The same transaction the lobby runs (src/ui/OnlineLobbyScreen.tsx).
+    return runTransaction(me, async t => {
+      const ref = doc(me, 'rooms', candidate);
+      if ((await t.get(ref)).exists()) return false;
+      t.set(ref, { ...newRoom(candidate), creator: player(OUTSIDER, 'OUTSY') });
+      return true;
+    });
+  });
+  if (created !== '300004') throw new Error(`created ${created} after trying ${tried.join(',')}`);
+  if (!(await read('300004'))) throw new Error('room 300004 was not written');
+});
+await test('room creation gives up (null) when every code it tries is taken', async () => {
+  const me = db(OUTSIDER);
+  const created = await claimFreshCode(() => '300002', candidate => runTransaction(me, async t => (await t.get(doc(me, 'rooms', candidate))).exists() ? false : true), 3);
+  if (created !== null) throw new Error('expected null, got ' + created);
+});
 
 // ---------------------------------------------------------------- leaving and deleting
 await seed('100060', finished('100060'));

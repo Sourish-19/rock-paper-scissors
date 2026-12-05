@@ -8,7 +8,9 @@ import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, BackButton, Bob, box, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, focusAtEnd, Enter } from './primitives';
 import { BackCloud, FrontCloud, useDots } from './motion';
 import { ShareSheet } from './ShareSheet';
+import * as Crypto from 'expo-crypto';
 import { roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
+import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from './roomCode';
 import { useAndroidBack } from './useAndroidBack';
 import { captureScreen } from './capture';
 import { playSfx } from '@/lib/sfx';
@@ -51,16 +53,12 @@ export default function OnlineLobbyScreen() {
   const create = async(rounds:number)=>{
     setBusy('creating');setMessage('');
     try{
-      let created='';
-      for(let attempt=0;attempt<5&&!created;attempt++){
-        const candidate=String(Math.floor(100000+Math.random()*900000));
-        const success=await runTransaction(db,async t=>{
-          const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
-          const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:roomExpiry()};
-          t.set(ref,data);return true;
-        });
-        if(success)created=candidate;
-      }
+      // Codes come from a CSPRNG; a code already in use (or refused: someone else's seated or expired room) is retried.
+      const created=await claimFreshCode(()=>roomCodeFrom(Crypto.getRandomBytes),candidate=>runTransaction(db,async t=>{
+        const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
+        const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:roomExpiry()};
+        t.set(ref,data);return true;
+      }));
       if(!created)throw new Error('Room codes busy');
       setCode(created);setMode('create');playSfx('success');
     }catch{router.push({pathname:'/oops',params:{returnTo:'/online-lobby'}});}finally{setBusy(null);}
@@ -82,7 +80,7 @@ export default function OnlineLobbyScreen() {
   },[uid]);
   const join = async()=>{
     const entered=input.trim().toUpperCase();
-    if(!/^\d{6}$/.test(entered)){setMessage('ENTER THE SIX-DIGIT ROOM CODE');return;}
+    if(!ROOM_CODE_PATTERN.test(entered)){setMessage('ENTER THE SIX-DIGIT ROOM CODE');return;}
     setBusy('joining');setMessage('');
     try{
       await runTransaction(db,async t=>{
