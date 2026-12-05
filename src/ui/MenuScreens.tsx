@@ -386,11 +386,16 @@ export function DeleteAccountScreen() {
     <Art asset="game_screen/exit_game_box.png" x={15.5} y={170} w={362} />
     {/* The supplied exit frame, with its lettering replaced (as on the log out screen). */}
     <View style={[box(88,186,220,29),{backgroundColor:'#d4040b'}]} />
-    <Label x={60} y={188} w={273} h={30} size={14.5} outline={2} shadow={false}>DELETE ACCOUNT ?</Label>
+    {/* Centred on the tab's red face (x 196.5, y 199.75, measured from the frame). At this size the pixel font's caps
+        are centred 0.62 em below the label top (measured), and each glyph carries a blank column on its right
+        (1/8 em), left out of the centring. */}
+    <Label x={196.5 + 12 / 16 - 273 / 2} y={199.75 - 0.62 * 12} w={273} h={24} size={12} outline={2} shadow={false}>DELETE ACCOUNT ?</Label>
     <View style={[box(88,241,218,52),{backgroundColor:'#ffd600'}]} />
     <Label x={33} y={246} w={327} h={42} size={11} outline={2} shadow={false} style={{lineHeight:20}}>{'THIS REMOVES YOUR ACCOUNT,\nNAME AND STREAK FOR GOOD.'}</Label>
     <FloatingDecor asset="settings_screen/Stone.png" x={14} y={118} w={74} />
     <FloatingDecor asset="settings_screen/Paper.png" x={335} y={300} w={49} />
+    {/* On the box's left edge, mirroring the paper on the right (below the box it would cover PASSWORD). */}
+    <FloatingDecor asset="settings_screen/Scissors.png" x={4} y={262} w={45} />
     {usesPassword && <>
       <PixelInput label="Password" y={380} value={password} onChangeText={v => { setPassword(v); setMessage(''); }} error={!!message} secure />
       <Label x={58} y={354} w={285} h={24} size={14} outline={2} shadow={false} align="left">PASSWORD</Label>
@@ -398,6 +403,5 @@ export function DeleteAccountScreen() {
     {!!message && <Label x={18} y={462} w={357} h={30} size={10} color="#ffda00">{message}</Label>}
     <ArtButton asset="game_screen/yes_exit_button.png" x={112.5} y={500} w={168.25} title={busy ? 'DELETING...' : 'DELETE'} accessibilityLabel="Yes, delete my account" disabled={busy} onPress={confirm} />
     <ArtButton x={112.5} y={592} w={168.25} title="CANCEL" accessibilityLabel="Cancel account deletion" disabled={busy} onPress={cancel} />
-    <FloatingDecor asset="settings_screen/Scissors.png" x={40} y={600} w={45} />
   </GameCanvas>;
 }
