@@ -88,6 +88,10 @@ export function startProfileSync() {
       }
     } catch { /* offline: keep the phone's copy; the first save re-reads */ }
     if (uid !== forUid) return;
+    // The app was closed in the middle of a solo match: that counts as a loss, like quitting it. Applied after the
+    // cloud streak is taken, so the reset is what gets saved.
+    const store = useGameStore.getState();
+    if (store.soloMatchInProgress) { store.resetStreak(); store.setSoloMatchInProgress(false); }
     ready = true;
     void save();
   };

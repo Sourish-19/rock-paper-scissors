@@ -31,6 +31,12 @@ export type Room = {
  */
 export const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const roomExpiry = () => Timestamp.fromMillis(Date.now() + ROOM_LIFETIME_MS);
+/**
+ * Whether a match has really started: a round has been settled, or someone has committed a move this round. Quitting
+ * after that counts as a loss for the quitter and a win for the one who stays; before it, leaving costs nothing.
+ */
+export const matchStarted = (room: Pick<Room, 'roundWinners' | 'roundChoices' | 'currentRound'>) =>
+  Object.keys(room.roundWinners ?? {}).length > 0 || Object.keys(room.roundChoices?.[room.currentRound] ?? {}).length > 0;
 export const winner = (a: Move, b: Move) => a === b ? 'draw' : (a === 'rock' && b === 'scissors') || (a === 'paper' && b === 'rock') || (a === 'scissors' && b === 'paper') ? 'creator' : 'joiner';
 export const roomRef = (code: string): DocumentReference => doc(db,'rooms',code);
 /** When this account last created a room (firestore.rules: a new room stamps it, at most one every 10 s). */

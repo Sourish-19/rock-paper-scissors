@@ -10,7 +10,7 @@ import { PopIn, useDots } from './motion';
 import { useAndroidBack } from './useAndroidBack';
 import { ConnectionScreen } from './ConnectionScreen';
 import { useRoomConnection } from './useRoomConnection';
-import { claimCommitTimeout, claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
+import { claimCommitTimeout, claimForfeit, matchStarted, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
 import { loadMoveSecret } from './moveSecret';
 import { ROOM_CODE_PATTERN } from './roomCode';
 import { useSignedInUid } from './useSignedInUid';
@@ -174,7 +174,7 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
 
 export function SoloGameScreen() {
   const router=useRouter();
-  const {matchState,userProfile,makeChoice,resetScore,resetMatch,incrementStreak,resetStreak}=useGameStore();
+  const {matchState,userProfile,makeChoice,resetScore,resetMatch,incrementStreak,resetStreak,setSoloMatchInProgress}=useGameStore();
   const [phase,setPhase]=useState<Phase>('selecting');
   const [countdown,setCountdown]=useState(1);
   const [chosen,setChosen]=useState<Move>('rock');
@@ -196,17 +196,21 @@ export function SoloGameScreen() {
       const target=Math.ceil(state.maxRounds/2);
       // Drawn rounds are replayed, so the match only ends when someone wins the majority.
       if(state.userScore>=target||state.computerScore>=target){
+        setSoloMatchInProgress(false);
         if(state.userScore>state.computerScore){incrementStreak();playResultSounds('win');router.replace('/game/victory');}
         else if(state.userScore<state.computerScore){resetStreak();playResultSounds('lose');router.replace('/game/defeat');}
         else router.replace('/game/draw');
       }else{resetMatch();setPhase('selecting');}
     },1500);
     return()=>{if(timer)clearTimeout(timer);};
-  },[phase,countdown,overlay,chosen,makeChoice,resetMatch,incrementStreak,resetStreak,router]);
-  const restart=()=>{resetScore();resetMatch();setHistory([]);setPhase('selecting');setCountdown(1);setOverlay(null);};
+  },[phase,countdown,overlay,chosen,makeChoice,resetMatch,incrementStreak,resetStreak,setSoloMatchInProgress,router]);
+  // Leaving a match once the first move is made (quit, restart, or closing the app: see app/index.tsx) counts as a
+  // loss, so a losing streak can't be protected by bailing out. Before the first move it costs nothing.
+  const abandon=()=>{if(useGameStore.getState().soloMatchInProgress){resetStreak();setSoloMatchInProgress(false);}};
+  const restart=()=>{abandon();resetScore();resetMatch();setHistory([]);setPhase('selecting');setCountdown(1);setOverlay(null);};
   return <GameCanvas background="game_screen/grass_Background.png">
-    <Arena mine={matchState.userChoice} opponent={matchState.computerChoice} phase={phase} countdown={countdown} history={history} maxRounds={matchState.maxRounds} name={userProfile.username} opponentName="BOT" result={matchState.result??undefined} onMove={move=>{setChosen(move);setCountdown(1);setPhase('counting');}} onPause={()=>setOverlay('pause')}/>
-    <PauseOverlay state={overlay} setState={setOverlay} onResume={()=>setOverlay(null)} onRestart={restart} onQuit={()=>router.dismissTo('/home')}/>
+    <Arena mine={matchState.userChoice} opponent={matchState.computerChoice} phase={phase} countdown={countdown} history={history} maxRounds={matchState.maxRounds} name={userProfile.username} opponentName="BOT" result={matchState.result??undefined} onMove={move=>{setSoloMatchInProgress(true);setChosen(move);setCountdown(1);setPhase('counting');}} onPause={()=>setOverlay('pause')}/>
+    <PauseOverlay state={overlay} setState={setOverlay} onResume={()=>setOverlay(null)} onRestart={restart} onQuit={()=>{abandon();router.dismissTo('/home');}}/>
   </GameCanvas>;
 }
 
@@ -278,6 +282,9 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
   return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
 }
 
+/** Matches already credited as a win because the friend quit (a snapshot can arrive more than once). */
+const forfeitWins=new Set<string>();
+
 export function MultiplayerGameScreen() {
   const router=useRouter();
   const params=useLocalSearchParams<{roomId?:string}>();
@@ -290,6 +297,7 @@ export function MultiplayerGameScreen() {
   const [left,setLeft]=useState(false);
   const [leaving,setLeaving]=useState(false);
   const [unavailable,setUnavailable]=useState(false);
+  const [wonByForfeit,setWonByForfeit]=useState(false);
   const {setOnlineResult,setMaxRounds}=useGameStore();
   const connection=useRoomConnection(roomId,myUid,room,!leaving&&!left&&!unavailable&&room?.status!=='finished');
   const fail=useCallback(()=>{ /* Heartbeat watchdog handles transient connection failures. */ },[]);
@@ -301,7 +309,16 @@ export function MultiplayerGameScreen() {
       const host=data.creator.uid===myUid;
       if(!host&&data.joiner?.uid!==myUid){setUnavailable(true);return;}
       setRoom(data);setMaxRounds(data.maxRounds);
-      if(data.exits?.creatorExited||data.exits?.joinerExited){setLeft(true);return;}
+      if(data.exits?.creatorExited||data.exits?.joinerExited){
+        // The friend quit a match that had started (and we did not): that is our win.
+        const theyQuit=data.exits[host?'joinerExited':'creatorExited']&&!data.exits[host?'creatorExited':'joinerExited'];
+        if(theyQuit&&data.endedReason==='left'&&matchStarted(data)){
+          setWonByForfeit(true);
+          const match=`${roomId}:${data.matchId??0}`;
+          if(!forfeitWins.has(match)){forfeitWins.add(match);useGameStore.getState().incrementStreak();playResultSounds('win');}
+        }
+        setLeft(true);return;
+      }
       if(data.status==='finished'&&data.joiner&&!leaving&&!data.endedReason){
         const me=host?data.creator:data.joiner,opponent=host?data.joiner:data.creator;
         const outcome=me.score>opponent.score?'win':me.score<opponent.score?'lose':'draw';
@@ -313,6 +330,8 @@ export function MultiplayerGameScreen() {
   },[roomId,myUid,router,setOnlineResult,setMaxRounds,fail,leaving]);
   const quit=async()=>{
     setLeaving(true);
+    // Quitting a match that has started counts as a loss (the friend is credited the win on their side).
+    if(room&&room.status==='playing'&&matchStarted(room))useGameStore.getState().resetStreak();
     // Firestore can queue writes indefinitely offline; local exit must never wait for acknowledgement.
     if(roomId&&room&&room.status==='playing')void updateDoc(roomRef(roomId),{[`exits.${room.creator.uid===myUid?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'}).catch(()=>{});
     router.dismissTo('/home');
@@ -323,7 +342,7 @@ export function MultiplayerGameScreen() {
   useAndroidBack(()=>{if(suspended)void quit();else setOverlay(current=>current?null:'quit');});
   // Still restoring the session after a cold start: wait, rather than flash "match ended".
   if(signedInUid===undefined)return <GameCanvas background="game_screen/grass_Background.png"><Label x={20} y={400} w={353} size={17}>CONNECTING...</Label></GameCanvas>;
-  if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':left||room?.endedReason==='left'?'left':'disconnect'} onLeave={()=>{void quit();}}/>;
+  if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':wonByForfeit?'forfeit':left||room?.endedReason==='left'?'left':'disconnect'} onLeave={()=>{void quit();}}/>;
   if(reconnecting)return <ConnectionScreen state="reconnecting" onLeave={()=>{void quit();}}/>;
   if(room?.disconnect)return <ConnectionScreen state="disconnected" seconds={connection.seconds} onLeave={()=>{void quit();}}/>;
   return <GameCanvas background="game_screen/grass_Background.png">
