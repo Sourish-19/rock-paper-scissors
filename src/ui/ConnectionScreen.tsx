@@ -7,8 +7,8 @@ export type ConnectionState = 'reconnecting' | 'disconnected' | 'ended';
 
 /** Coordinates measured from the supplied 1572 × 3408 designs. */
 export function ConnectionScreen({state,seconds=30,onLeave,reason='disconnect'}: {
-  /** Why the match ended; 'forfeit' = the friend quit a started match, which counts as our win. */
-  state:ConnectionState;seconds?:number;onLeave:()=>void;reason?:'disconnect'|'left'|'closed'|'forfeit';
+  /** Why the match ended; 'forfeit' = the friend quit a started match (our win); 'dropped' = we lost connection. */
+  state:ConnectionState;seconds?:number;onLeave:()=>void;reason?:'disconnect'|'dropped'|'left'|'closed'|'forfeit';
 }) {
   const waiting=state==='disconnected';
   const ended=state==='ended';
@@ -28,7 +28,7 @@ export function ConnectionScreen({state,seconds=30,onLeave,reason='disconnect'}:
       <View style={[box(88,panelY+16,220,29),{backgroundColor:'#d4040b'}]}/>
       <Label x={78} y={panelY+18} w={237} h={30} size={19} outline={2} shadow={false}>{ended?'MATCH ENDED':'RECONNECTING'}</Label>
       <View style={[box(80,panelY+70,240,63),{backgroundColor:'#ffd600'}]}/>
-      <Label x={40} y={panelY+(ended?76:89)} w={313} h={60} size={14} outline={2} shadow={false} style={{lineHeight:24}}>{ended ? reason==='forfeit'?'YOUR FRIEND LEFT,\nYOU WIN!':reason==='left'?'YOUR FRIEND LEFT\nTHE MATCH.':reason==='closed'?'THIS MATCH IS\nNO LONGER AVAILABLE.':'YOUR FRIEND DID NOT\nRECONNECT.' : 'TRYING TO RECONNECT...'}</Label>
+      <Label x={40} y={panelY+(ended?76:89)} w={313} h={60} size={14} outline={2} shadow={false} style={{lineHeight:24}}>{ended ? reason==='forfeit'?'YOUR FRIEND LEFT,\nYOU WIN!':reason==='left'?'YOUR FRIEND LEFT\nTHE MATCH.':reason==='dropped'?'YOU LOST CONNECTION\nTO THE MATCH.':reason==='closed'?'THIS MATCH IS\nNO LONGER AVAILABLE.':'YOUR FRIEND DID NOT\nRECONNECT.' : 'TRYING TO RECONNECT...'}</Label>
     </>}
     <FloatingDecor asset="online_duel_screen/Stone.png" x={14} y={waiting?317:305} w={74}/>
     <FloatingDecor asset="online_duel_screen/Paper.png" x={335} y={waiting?431:419} w={49}/>

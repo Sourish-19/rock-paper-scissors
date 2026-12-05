@@ -148,7 +148,8 @@ function RestartTab() {
   </View>;
 }
 
-function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }: {state:Overlay;setState:(state:Overlay)=>void;onResume:()=>void;onRestart:()=>void;onQuit:()=>void;online?:boolean}) {
+/** `forfeits`: leaving now counts as a loss (the quit / restart confirmations say so). */
+function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false,forfeits=false }: {state:Overlay;setState:(state:Overlay)=>void;onResume:()=>void;onRestart:()=>void;onQuit:()=>void;online?:boolean;forfeits?:boolean}) {
   const { soundVolume,setSoundVolume,musicVolume,setMusicVolume }=useMusic();
   if(!state)return null;
   // Five buttons 95px apart (the menu used to have four, 113px apart).
@@ -169,6 +170,7 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
       <ArtButton asset="game_screen/quit_button.png" x={100.5} y={602} w={192.25} title="QUIT MATCH" size={15} onPress={()=>setState('quit')}/>
     </>:<>
       <Art asset="game_screen/exit_game_box.png" x={15.5} y={257} w={362}/>
+      {forfeits&&<Label x={20} y={232} w={353} size={10} color="#ffda00" outline={2}>THIS COUNTS AS A LOSS</Label>}
       {state==='restart'&&<>
         <RestartTab/>
         <Label x={70} y={275} w={253} h={24} size={15.5}>RESTART GAME ?</Label>
@@ -185,12 +187,22 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
 
 export function SoloGameScreen() {
   const router=useRouter();
-  const {matchState,userProfile,makeChoice,resetScore,resetMatch,incrementStreak,resetStreak,setSoloMatchInProgress}=useGameStore();
+  const {matchState,userProfile,makeChoice,resetScore,resetMatch,incrementStreak,resetStreak,setMatchInProgress}=useGameStore();
   const [phase,setPhase]=useState<Phase>('selecting');
   const [countdown,setCountdown]=useState(1);
   const [chosen,setChosen]=useState<Move>('rock');
   const [history,setHistory]=useState<RoundMark[]>([]);
   const [overlay,setOverlay]=useState<Overlay>(null);
+  // Leaving a match once the first move is made counts as a loss, however it is left: quit, restart, browser Back or
+  // any other way off this screen, or closing the app (see profileSync). Before the first move it costs nothing.
+  const inProgress=useGameStore(s=>!!s.matchInProgress&&s.matchInProgress===s.userSession?.uid);
+  const abandon=useCallback(()=>{
+    const s=useGameStore.getState();
+    if(s.matchInProgress&&s.matchInProgress===s.userSession?.uid){s.resetStreak();s.setMatchInProgress(null);}
+  },[]);
+  // A match abandoned earlier without this screen noticing is settled before a new one starts; leaving the screen
+  // mid-match settles this one.
+  useEffect(()=>{abandon();return abandon;},[abandon]);
   useAndroidBack(useCallback(()=>setOverlay(current=>current ? null : 'quit'),[]));
   useEffect(()=>{resetScore();},[resetScore]);
   useEffect(()=>{
@@ -198,7 +210,18 @@ export function SoloGameScreen() {
     let timer:ReturnType<typeof setTimeout>|undefined;
     if(phase==='counting')timer=setTimeout(()=>{
       if(countdown<4)setCountdown(countdown+1);
-      else {makeChoice(chosen);setPhase('reveal');}
+      else {
+        makeChoice(chosen);
+        // The match is decided the moment a score reaches the target: settle the streak now, so pausing and quitting
+        // on the final result can't turn the outcome around.
+        const state=useGameStore.getState().matchState,target=Math.ceil(state.maxRounds/2);
+        if(state.userScore>=target||state.computerScore>=target){
+          setMatchInProgress(null);
+          if(state.userScore>state.computerScore)incrementStreak();
+          else if(state.userScore<state.computerScore)resetStreak();
+        }
+        setPhase('reveal');
+      }
     },countdown<4?600:900);
     if(phase==='reveal')timer=setTimeout(()=>setPhase('feedback'),650);
     if(phase==='feedback')timer=setTimeout(()=>{
@@ -207,21 +230,22 @@ export function SoloGameScreen() {
       const target=Math.ceil(state.maxRounds/2);
       // Drawn rounds are replayed, so the match only ends when someone wins the majority.
       if(state.userScore>=target||state.computerScore>=target){
-        setSoloMatchInProgress(false);
-        if(state.userScore>state.computerScore){incrementStreak();playResultSounds('win');router.replace('/game/victory');}
-        else if(state.userScore<state.computerScore){resetStreak();playResultSounds('lose');router.replace('/game/defeat');}
+        if(state.userScore>state.computerScore){playResultSounds('win');router.replace('/game/victory');}
+        else if(state.userScore<state.computerScore){playResultSounds('lose');router.replace('/game/defeat');}
         else router.replace('/game/draw');
       }else{resetMatch();setPhase('selecting');}
     },1500);
     return()=>{if(timer)clearTimeout(timer);};
-  },[phase,countdown,overlay,chosen,makeChoice,resetMatch,incrementStreak,resetStreak,setSoloMatchInProgress,router]);
-  // Leaving a match once the first move is made (quit, restart, or closing the app: see app/index.tsx) counts as a
-  // loss, so a losing streak can't be protected by bailing out. Before the first move it costs nothing.
-  const abandon=()=>{if(useGameStore.getState().soloMatchInProgress){resetStreak();setSoloMatchInProgress(false);}};
+  },[phase,countdown,overlay,chosen,makeChoice,resetMatch,incrementStreak,resetStreak,setMatchInProgress,router]);
   const restart=()=>{abandon();resetScore();resetMatch();setHistory([]);setPhase('selecting');setCountdown(1);setOverlay(null);};
+  const startMove=(move:Move)=>{
+    const s=useGameStore.getState();
+    if(!s.matchInProgress&&s.userSession?.uid)setMatchInProgress(s.userSession.uid);
+    setChosen(move);setCountdown(1);setPhase('counting');
+  };
   return <GameCanvas background="game_screen/grass_Background.png">
-    <Arena mine={matchState.userChoice} opponent={matchState.computerChoice} phase={phase} countdown={countdown} history={history} maxRounds={matchState.maxRounds} name={userProfile.username} opponentName="BOT" result={matchState.result??undefined} onMove={move=>{setSoloMatchInProgress(true);setChosen(move);setCountdown(1);setPhase('counting');}} onPause={()=>setOverlay('pause')}/>
-    <PauseOverlay state={overlay} setState={setOverlay} onResume={()=>setOverlay(null)} onRestart={restart} onQuit={()=>{abandon();router.dismissTo('/home');}}/>
+    <Arena mine={matchState.userChoice} opponent={matchState.computerChoice} phase={phase} countdown={countdown} history={history} maxRounds={matchState.maxRounds} name={userProfile.username} opponentName="BOT" result={matchState.result??undefined} onMove={startMove} onPause={()=>setOverlay('pause')}/>
+    <PauseOverlay state={overlay} setState={setOverlay} forfeits={inProgress} onResume={()=>setOverlay(null)} onRestart={restart} onQuit={()=>{abandon();router.dismissTo('/home');}}/>
   </GameCanvas>;
 }
 
@@ -307,8 +331,10 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
   return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} pickBy={pickBy} onMove={makeMove} onPause={onPause}/>;
 }
 
-/** Matches already credited as a win because the friend quit (a snapshot can arrive more than once). */
+/** Matches already credited as a win because the friend quit, or counted as a loss because we dropped (a snapshot
+ *  can arrive more than once). */
 const forfeitWins=new Set<string>();
+const droppedLosses=new Set<string>();
 
 export function MultiplayerGameScreen() {
   const router=useRouter();
@@ -334,6 +360,16 @@ export function MultiplayerGameScreen() {
       const host=data.creator.uid===myUid;
       if(!host&&data.joiner?.uid!==myUid){setUnavailable(true);return;}
       setRoom(data);setMaxRounds(data.maxRounds);
+      const store=useGameStore.getState();
+      // A started match is "in progress" for this account until it ends, so closing the app mid-match counts as a
+      // loss at the next launch (see profileSync), like quitting it.
+      if(data.status==='playing'&&matchStarted(data)&&!store.matchInProgress)store.setMatchInProgress(myUid);
+      if(data.status==='finished'&&store.matchInProgress===myUid)store.setMatchInProgress(null);
+      // Ended because we dropped and didn't come back: that is our loss (the friend gets no win for a disconnect).
+      if(data.status==='finished'&&data.endedReason==='disconnect'&&data.disconnect?.uid===myUid){
+        const match=`${roomId}:${data.matchId??0}`;
+        if(!droppedLosses.has(match)){droppedLosses.add(match);store.resetStreak();}
+      }
       if(data.exits?.creatorExited||data.exits?.joinerExited){
         // The friend quit a match that had started (and we did not): that is our win.
         const theyQuit=data.exits[host?'joinerExited':'creatorExited']&&!data.exits[host?'creatorExited':'joinerExited'];
@@ -353,10 +389,17 @@ export function MultiplayerGameScreen() {
       }
     },()=>setUnavailable(true));
   },[roomId,myUid,router,setOnlineResult,setMaxRounds,fail,leaving]);
+  // The friend is the one missing (the disconnected screen): leaving then is neither our loss nor their win.
+  const friendMissing=!!room?.disconnect&&room.disconnect.uid!==myUid;
+  const forfeits=!!room&&room.status==='playing'&&matchStarted(room)&&!friendMissing;
   const quit=async()=>{
     setLeaving(true);
-    // Quitting a match that has started counts as a loss (the friend is credited the win on their side).
-    if(room&&room.status==='playing'&&matchStarted(room))useGameStore.getState().resetStreak();
+    const store=useGameStore.getState();
+    if(store.matchInProgress===myUid)store.setMatchInProgress(null);
+    // Quitting a match that has started counts as a loss (the friend is credited the win on their side). When the
+    // friend is the one who dropped, just go: they'll find us gone and the match ends as a disconnect, no winner.
+    if(forfeits)store.resetStreak();
+    if(friendMissing){router.dismissTo('/home');return;}
     // Firestore can queue writes indefinitely offline; local exit must never wait for acknowledgement.
     if(roomId&&room&&room.status==='playing')void updateDoc(roomRef(roomId),{[`exits.${room.creator.uid===myUid?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'}).catch(()=>{});
     router.dismissTo('/home');
@@ -367,11 +410,11 @@ export function MultiplayerGameScreen() {
   useAndroidBack(()=>{if(suspended)void quit();else setOverlay(current=>current?null:'quit');});
   // Still restoring the session after a cold start: wait, rather than flash "match ended".
   if(signedInUid===undefined)return <GameCanvas background="game_screen/grass_Background.png"><Label x={20} y={400} w={353} size={17}>CONNECTING...</Label></GameCanvas>;
-  if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':wonByForfeit?'forfeit':left||room?.endedReason==='left'?'left':'disconnect'} onLeave={()=>{void quit();}}/>;
+  if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':wonByForfeit?'forfeit':left||room?.endedReason==='left'?'left':room?.disconnect?.uid===myUid?'dropped':'disconnect'} onLeave={()=>{void quit();}}/>;
   if(reconnecting)return <ConnectionScreen state="reconnecting" onLeave={()=>{void quit();}}/>;
   if(room?.disconnect)return <ConnectionScreen state="disconnected" seconds={connection.seconds} onLeave={()=>{void quit();}}/>;
   return <GameCanvas background="game_screen/grass_Background.png">
     {room&&myUid?<OnlineRound key={`${room.matchId??0}:${room.currentRound}`} room={room} myUid={myUid} suspended={suspended} onError={fail} onPause={()=>setOverlay('pause')}/>:<Label x={20} y={400} w={353} size={17}>CONNECTING...</Label>}
-    <PauseOverlay state={overlay} setState={setOverlay} online onResume={()=>setOverlay(null)} onQuit={quit} onRestart={async()=>{await quit();router.replace('/online-lobby');}}/>
+    <PauseOverlay state={overlay} setState={setOverlay} online forfeits={forfeits} onResume={()=>setOverlay(null)} onQuit={quit} onRestart={async()=>{await quit();router.replace('/online-lobby');}}/>
   </GameCanvas>;
 }

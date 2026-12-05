@@ -7,7 +7,7 @@ import { GoogleSignInCancelled, GoogleSignInUnavailable, reauthenticateWithGoogl
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANVAS, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
-import { deleteSavedProfile } from '@/lib/profileSync';
+import { deleteSavedProfile, forgetPendingStreak } from '@/lib/profileSync';
 import { leaveRoomForGood, limitsRef } from './online';
 import { deleteDoc } from 'firebase/firestore';
 import { forgetRooms, roomsOf } from './recentRooms';
@@ -363,6 +363,8 @@ export function DeleteAccountScreen() {
       await deleteSavedProfile(current.uid).catch(() => {});
       await deleteUser(current);
       await signOutOfGoogle();
+      await forgetPendingStreak(current.uid);
+      if (useGameStore.getState().matchInProgress === current.uid) useGameStore.getState().setMatchInProgress(null);
       useGameStore.getState().forgetAccount(current.uid);
       router.dismissAll();
       router.replace('/login');

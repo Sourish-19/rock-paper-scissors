@@ -47,11 +47,12 @@ export interface GameStore {
   /** Rounds the host just picked for a new online room; the lobby consumes it to create the room. */
   pendingRoomRounds: number | null;
   /**
-   * A solo match is under way (set at the first move, cleared when it ends). Saved, so a match abandoned by closing
-   * the app still counts as a loss at the next launch, like quitting it.
+   * The account (uid) with a match under way: solo from the first move, online once the match has started; cleared
+   * when it ends. Saved, so a match abandoned by closing the app still counts as that account's loss at its next
+   * sign-in or launch, like quitting it (and never another account's on the same phone).
    */
-  soloMatchInProgress: boolean;
-  setSoloMatchInProgress: (inProgress: boolean) => void;
+  matchInProgress: string | null;
+  setMatchInProgress: (uid: string | null) => void;
   /** Screenshot of the result screen taken when Share was tapped (file URI on phones, data URI on web). */
   shareImage: string | null;
   shareDetails: CaptureDetails | null;
@@ -93,8 +94,8 @@ export const useGameStore = create<GameStore>()(persist((set) => ({
   winStreak: 0,
   onlineResult: null,
   pendingRoomRounds: null,
-  soloMatchInProgress: false,
-  setSoloMatchInProgress: (soloMatchInProgress) => set({ soloMatchInProgress }),
+  matchInProgress: null,
+  setMatchInProgress: (matchInProgress) => set({ matchInProgress }),
   shareImage: null,
   shareDetails: null,
   setShareImage: (shareImage, details) => set({ shareImage, shareDetails: shareImage ? details ?? null : null }),
@@ -187,7 +188,7 @@ export const useGameStore = create<GameStore>()(persist((set) => ({
   storage:createJSONStorage(()=>AsyncStorage),
   partialize: state => ({
     onboardingComplete:state.onboardingComplete,
-    soloMatchInProgress:state.soloMatchInProgress,
+    matchInProgress:state.matchInProgress,
     profiles:state.userSession?.uid ? {...state.profiles,[state.userSession.uid]:{userProfile:state.userProfile,winStreak:state.winStreak}} : state.profiles,
   }),
 }));
