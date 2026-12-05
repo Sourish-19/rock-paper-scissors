@@ -132,9 +132,11 @@ export async function leaveRoomForGood(code:string,uid:string) {
     const seat=seatOf(room,uid);
     if(!seat)return;
     const expired=!room.expireAt||room.expireAt.toMillis()<=Date.now();
-    if(seat==='creator'||expired||(room.status==='finished'&&room.exits.creatorExited)){transaction.delete(ref);return;}
+    const exitKey=seat==='creator'?'exits.creatorExited':'exits.joinerExited';
+    // A live match can't be deleted, not even by its host (firestore.rules): it is quit instead.
+    if(room.status==='playing'&&!expired){transaction.update(ref,{[exitKey]:true,status:'finished',endedReason:'left'});return;}
+    if((seat==='creator')||expired||(room.status==='finished'&&room.exits.creatorExited)){transaction.delete(ref);return;}
     if(room.status==='waiting'||room.status==='ready')transaction.update(ref,{joiner:null,status:'waiting'});
-    else if(room.status==='playing')transaction.update(ref,{'exits.joinerExited':true,status:'finished',endedReason:'left'});
     else transaction.update(ref,{'exits.joinerExited':true});
   });
 }

@@ -282,9 +282,11 @@ service cloud.firestore {
           : false;
       }
       allow update: if signedIn() && route() && (live() || leaving());
-      // The host can always close the room; the guest may delete a finished room the host has already left;
-      // either player may delete an expired room.
-      allow delete: if signedIn() && (isCreator() || (isJoiner() && old().status == 'finished' && old().exits.creatorExited)
+      // The host can close the room except while a match is being played (that would wipe a match they're losing with
+      // no result: quitting is the way out of a live match); the guest may delete a finished room the host has already
+      // left; either player may delete an expired room.
+      allow delete: if signedIn() && ((isCreator() && old().status != 'playing')
+                                      || (isJoiner() && old().status == 'finished' && old().exits.creatorExited)
                                       || (isPlayer() && !live()));
     }
 

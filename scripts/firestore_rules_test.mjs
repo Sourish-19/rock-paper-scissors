@@ -306,7 +306,15 @@ await seed('100061', { ...finished('100061'), exits: { creatorExited: true, join
 await allow('the last player out deletes the finished room', () => deleteDoc(room(GUEST, '100061')));
 await seed('100062', playingRoom('100062'));
 await deny('guest deleting a live match', () => deleteDoc(room(GUEST, '100062')));
-await allow('host closing their room', () => deleteDoc(room(HOST, '100062')));
+await deny('host wiping a live match (a losing host deleting it, no result)', () => deleteDoc(room(HOST, '100062')));
+await allow('host quitting a live match instead', () => updateDoc(room(HOST, '100062'), { 'exits.creatorExited': true, status: 'finished', endedReason: 'left' }));
+await allow('host deleting the finished room', () => deleteDoc(room(HOST, '100062')));
+await seed('100063', newRoom('100063'));
+await allow('host closing their waiting room (lobby)', () => deleteDoc(room(HOST, '100063')));
+await seed('100064', newRoom('100064', { status: 'ready', joiner: player(GUEST, 'GUESTY') }));
+await allow('host closing their room with a guest seated (lobby)', () => deleteDoc(room(HOST, '100064')));
+await seed('100065', playingRoom('100065', { expireAt: ago(60) }));
+await allow('host deleting an expired match', () => deleteDoc(room(HOST, '100065')));
 
 // ---------------------------------------------------------------- profiles
 const PROF = 'prof-uid';
