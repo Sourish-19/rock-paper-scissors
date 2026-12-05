@@ -232,9 +232,11 @@ service cloud.firestore {
     }
 
     // Unique usernames: one document per lowercased name, holding only the owner's uid. Anyone may check
-    // whether a name is free; players may only claim a free, valid name for themselves and release their own.
+    // whether a name is free (a get by name); nobody may list or query the collection (no name -> uid directory).
+    // Players may only claim a free, valid name for themselves and release their own.
     match /usernames/{name} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if false;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
         && name.matches('^[a-z0-9_]{3,6}$');

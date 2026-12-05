@@ -176,6 +176,23 @@ await deny('extra fields on a profile', () => setDoc(doc(db(HOST), 'profiles', H
 await deny('a phone-made update time', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ updatedAt: Timestamp.now() })));
 await allow('deleting your own profile', () => deleteDoc(doc(db(HOST), 'profiles', HOST)));
 
+// ---------------------------------------------------------------- usernames
+const nameDoc = (uid, name) => doc(uid ? db(uid) : env.unauthenticatedContext().firestore(), 'usernames', name);
+await allow('claiming a free, valid name for yourself', () => setDoc(nameDoc(HOST, 'hosty'), { uid: HOST, name: 'Hosty' }));
+await allow('anyone (even signed out) checking whether a name is taken', () => getDoc(nameDoc(null, 'hosty')));
+await allow('checking a name nobody has', () => getDoc(nameDoc(GUEST, 'nobody')));
+await deny('listing every username (a name -> uid directory)', () => getDocs(collection(db(OUTSIDER), 'usernames')));
+await deny('listing usernames signed out', () => getDocs(collection(env.unauthenticatedContext().firestore(), 'usernames')));
+await deny('taking a name someone already owns', () => setDoc(nameDoc(GUEST, 'hosty'), { uid: GUEST, name: 'hosty' }));
+await deny('claiming a name for someone else', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: OUTSIDER, name: 'guesty' }));
+await deny('claiming a name signed out', () => setDoc(nameDoc(null, 'anon'), { uid: 'x', name: 'anon' }));
+await deny('a name longer than 6 characters', () => setDoc(nameDoc(GUEST, 'toolongname'), { uid: GUEST, name: 'toolongname' }));
+await deny('a name shorter than 3 characters', () => setDoc(nameDoc(GUEST, 'ab'), { uid: GUEST, name: 'ab' }));
+await deny('a name with spaces or symbols', () => setDoc(nameDoc(GUEST, 'a b!'), { uid: GUEST, name: 'a b!' }));
+await deny('an upper-case document id (names are stored lower-cased)', () => setDoc(nameDoc(GUEST, 'GUEST'), { uid: GUEST, name: 'GUEST' }));
+await deny('deleting someone else\'s name', () => deleteDoc(nameDoc(GUEST, 'hosty')));
+await allow('releasing your own name', () => deleteDoc(nameDoc(HOST, 'hosty')));
+
 await env.cleanup();
 console.log(`\n${n - failures}/${n} rules checks passed`);
 process.exit(failures ? 1 : 0);
