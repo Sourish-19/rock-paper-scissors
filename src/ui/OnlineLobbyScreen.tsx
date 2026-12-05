@@ -11,6 +11,7 @@ import { ShareSheet } from './ShareSheet';
 import * as Crypto from 'expo-crypto';
 import { roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
 import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from './roomCode';
+import { rememberRoom } from './recentRooms';
 import { useAndroidBack } from './useAndroidBack';
 import { captureScreen } from './capture';
 import { playSfx } from '@/lib/sfx';
@@ -60,7 +61,7 @@ export default function OnlineLobbyScreen() {
         t.set(ref,data);return true;
       }));
       if(!created)throw new Error('Room codes busy');
-      setCode(created);setMode('create');playSfx('success');
+      setCode(created);setMode('create');playSfx('success');void rememberRoom(uid,created);
     }catch{router.push({pathname:'/oops',params:{returnTo:'/online-lobby'}});}finally{setBusy(null);}
   };
   // The host picks the room length on the mode screen, which hands it back here; joiners never see that screen.
@@ -91,7 +92,7 @@ export default function OnlineLobbyScreen() {
         if(data.status!=='waiting'||data.joiner)throw new Error('ROOM IS FULL OR PLAYING');
         t.update(ref,{joiner:player,status:'ready'});
       });
-      setCode(entered);
+      setCode(entered);void rememberRoom(uid,entered);
     }catch(e){
       // Our own checks throw plain Errors with a player-facing message. Firebase errors carry a code instead: outsiders
       // may not read a room once it has a guest or has expired (firestore.rules), so a refused read means that.

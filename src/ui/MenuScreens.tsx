@@ -8,6 +8,8 @@ import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANVAS, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
 import { deleteSavedProfile } from '@/lib/profileSync';
+import { leaveRoomForGood } from './online';
+import { forgetRooms, roomsOf } from './recentRooms';
 import { releaseUsername, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
 import { playSfx } from '@/lib/sfx';
 import { BackCloud, BurstSprite, DriftingCloud, FrontCloud, HomeIsland, HoveringIsland, useBurst } from './motion';
@@ -345,6 +347,9 @@ export function DeleteAccountScreen() {
       if (usesPassword) await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email ?? '', password));
       else await reauthenticateWithGoogle(current);
       const name = current.displayName || useGameStore.getState().userProfile.username;
+      // Rooms this account made or joined on this phone: delete or leave them, so no uid or name is left behind.
+      for (const code of await roomsOf(current.uid)) await leaveRoomForGood(code, current.uid).catch(() => {});
+      await forgetRooms(current.uid);
       await releaseUsername(name, current.uid).catch(() => {});
       await deleteSavedProfile(current.uid).catch(() => {});
       await deleteUser(current);

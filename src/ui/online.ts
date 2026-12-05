@@ -92,6 +92,26 @@ export async function leaveFinishedRoom(code:string,uid:string) {
   });
 }
 
+/**
+ * Account deletion: take this account out of a room for good. A room it hosts is deleted. In a room it joined it
+ * gives up the seat (lobby), quits (live match) or leaves (finished); and deletes the room where the rules let a
+ * guest (finished with the host gone, or expired). A room that is already gone, or not this account's, is skipped.
+ */
+export async function leaveRoomForGood(code:string,uid:string) {
+  await runTransaction(db,async transaction=>{
+    const ref=roomRef(code),snapshot=await transaction.get(ref);
+    if(!snapshot.exists())return;
+    const room=snapshot.data() as Room;
+    const seat=seatOf(room,uid);
+    if(!seat)return;
+    const expired=!room.expireAt||room.expireAt.toMillis()<=Date.now();
+    if(seat==='creator'||expired||(room.status==='finished'&&room.exits.creatorExited)){transaction.delete(ref);return;}
+    if(room.status==='waiting'||room.status==='ready')transaction.update(ref,{joiner:null,status:'waiting'});
+    else if(room.status==='playing')transaction.update(ref,{'exits.joinerExited':true,status:'finished',endedReason:'left'});
+    else transaction.update(ref,{'exits.joinerExited':true});
+  });
+}
+
 export async function heartbeatRoom(code:string,uid:string,matchId:number,active:boolean) {
   return runTransaction(db,async transaction=>{
     const ref=roomRef(code),snapshot=await transaction.get(ref);
