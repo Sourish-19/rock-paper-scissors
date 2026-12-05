@@ -10,6 +10,7 @@ import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANV
 import { deleteSavedProfile } from '@/lib/profileSync';
 import { leaveRoomForGood } from './online';
 import { forgetRooms, roomsOf } from './recentRooms';
+import { forgetAllMoveSecrets } from './moveSecret';
 import { releaseUsername, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
 import { playSfx } from '@/lib/sfx';
 import { BackCloud, BurstSprite, DriftingCloud, FrontCloud, HomeIsland, HoveringIsland, useBurst } from './motion';
@@ -280,7 +281,7 @@ export function SettingsScreen() {
 
 export function LogoutScreen() {
   const router = useRouter();
-  const { setUserSession, resetScore } = useGameStore();
+  const { setUserSession, forgetAccount, resetScore } = useGameStore();
   const [busy, setBusy] = useState(false);
   const signingOut = useRef(false);
   // A disappointed crowd greets the "are you sure?" (also on delete account, and on defeat).
@@ -290,9 +291,13 @@ export function LogoutScreen() {
     signingOut.current = true;
     setBusy(true);
     try {
+      const uid = auth.currentUser?.uid;
       await signOut(auth);
       await signOutOfGoogle();
-      setUserSession(null);
+      // Leave nothing of this player on the phone: their saved profile copy (the cloud profile restores it at the
+      // next sign-in), move secrets and remembered room codes.
+      if (uid) { forgetAccount(uid); await forgetRooms(uid); } else setUserSession(null);
+      await forgetAllMoveSecrets();
       resetScore();
       router.dismissAll();
       router.replace('/login');

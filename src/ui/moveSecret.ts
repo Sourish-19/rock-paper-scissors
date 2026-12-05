@@ -29,6 +29,15 @@ export async function loadMoveSecret(code: string, matchId: number, round: numbe
   } catch { return null; }
 }
 
+/** Sign-out: drop every stored move secret, so nothing of the last player's matches stays on the phone. */
+export async function forgetAllMoveSecrets() {
+  memory.clear();
+  try {
+    const keys = (await AsyncStorage.getAllKeys()).filter(k => k.startsWith('rps-move:'));
+    if (keys.length) await AsyncStorage.multiRemove(keys);
+  } catch { /* nothing to clean */ }
+}
+
 export async function forgetMoveSecret(code: string, matchId: number, round: number) {
   const k = key(code, matchId, round);
   memory.delete(k);
