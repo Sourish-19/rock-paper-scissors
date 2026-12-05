@@ -48,9 +48,27 @@ Rules tests: **138/138 passing** (`npm run test:rules`; it finds JDK 21 by itsel
 A solo best-of-3 win needs at least 2 rounds. Each round has fixed timers the player can't skip: count 3 × 600 ms, SHOOT 900 ms, reveal 650 ms, result 1,500 ms, so **4,850 ms per round**. Measured in the browser, tapping the instant the buttons allow it: **9,858 ms** from the first tap to the victory screen, where the streak goes up. Starting the next match adds taps on top. Online wins also add to the streak, but their rounds use the same timers plus network time, so they're never faster.
 **Proposed cooldown: 8 s** between profile streak increments. That's about 1.9 s below the legitimate minimum, which leaves room for the 1 s profile-sync debounce and network jitter.
 
-### Batch B: two-phase (after Batch A is published and tested)
+### Batch B: two-phase (done on the branch; publish the rules only after the phones run the new client)
 
-#12 (room name must match your `usernames` doc), #13 (streak +1 or reset, 8 s cooldown, cap 999, crowns ≤ profile + 1), #7 (one username per account, linked to the profile), #15 (room-create cooldown only). In each case the client half ships first; you rebuild and update both phones; then the rule half.
+Batch A is published and tested (5 Dec 2026). Rules tests: **177/177**. The Batch B client was also checked on the emulator against the **published Batch A rules**: sign-up, rename, streak step and the room-create fallback all work, so phones can take the client first.
+
+| # | Status | Commit | Rule half | Client half |
+|---|---|---|---|---|
+| 12 | **Fixed (rule unpublished)** | 1bc4f0e | A room player's name must be a `usernames` doc owned by that player. Older names up to 12 characters still count. | Every account gets a reserved name at sign-in, session restore and before a room. Google sign-ins get one made from their name, so opponents no longer see real names. |
+| 13 | **Fixed (rule unpublished)** | a6c96d4 | Profile streak: stay, reset, or +1 at least 8 s after the previous write; cap 999; a new profile starts at 0–1. Room crowns ≤ saved streak + 1. | Streak capped at 999. Profile sync steps +1 every 8.5 s and retries. Crowns use min(streak, saved + 1). |
+| 7 | **Fixed (rule unpublished)** | b242004 | A `usernames` doc needs the caller's profile to name it; the profile must name an owned name; a rename must release the old one | (with #12) one transaction writes the name and the profile |
+| 15 | **Fixed (rule unpublished)** | 857be1c | A new room stamps `limits/{uid}.lastRoomAt`; the previous stamp must be more than 10 s old; the stamp can only be deleted after the cooldown | Waits out the cooldown, stamps in the room's transaction, falls back while the old rules refuse the stamp, deletes the stamp on account deletion |
+
+**What breaks for builds without the Batch B client once these rules are published:**
+- room creation (no cooldown stamp);
+- profile sync for accounts whose name isn't reserved;
+- Google accounts in online rooms.
+
+So publish only after both phones have reloaded the new client.
+
+**Still forgeable:**
+- A script can add +1 to its streak every 8 s without playing; solo wins can't be proven without a server.
+- Many accounts bypass any per-account cooldown. Only App Check stops scripts.
 
 ### Needs your decision or a paid plan
 
