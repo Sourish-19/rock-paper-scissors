@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, getDocs, collection, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, getDocs, collection, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch } from 'firebase/firestore';
 // The app's own room-code helpers (a dependency-free .ts file; test-rules.mjs runs node with --experimental-strip-types).
 import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from '../src/ui/roomCode.ts';
 
@@ -12,7 +12,9 @@ const env = await initializeTestEnvironment({
   firestore: { rules: fs.readFileSync('firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
 });
 const HOST = 'host-uid', GUEST = 'guest-uid', OUTSIDER = 'outsider-uid';
-const db = uid => env.authenticatedContext(uid).firestore();
+// One Firestore instance per user, so batches can mix documents (a batch must use a single instance).
+const instances = new Map();
+const db = uid => { if (!instances.has(uid)) instances.set(uid, env.authenticatedContext(uid).firestore()); return instances.get(uid); };
 const ago = s => Timestamp.fromMillis(Date.now() - s * 1000);
 const later = h => Timestamp.fromMillis(Date.now() + h * 3600 * 1000);
 const player = (uid, name) => ({ uid, username: name, crowns: 2, gender: 'male', score: 0 });
@@ -297,26 +299,48 @@ await allow('a profile at the cap can still be saved', () => setDoc(profDoc(PROF
 await allow('deleting your own profile', () => deleteDoc(profDoc(PROF)));
 await deny('re-creating a deleted profile with its old streak (resets instead)', () => setDoc(profDoc(PROF), profile({ winStreak: 999 })));
 
-// ---------------------------------------------------------------- usernames
+// ---------------------------------------------------------------- usernames (one per account, linked to the profile)
 const nameDoc = (uid, name) => doc(uid ? db(uid) : env.unauthenticatedContext().firestore(), 'usernames', name);
-await allow('claiming a free, valid name for yourself', () => setDoc(nameDoc(HOST, 'namey'), { uid: HOST, name: 'Namey' }));
+const profOf = uid => doc(db(uid), 'profiles', uid);
+const newProfile = name => ({ username: name, gender: 'male', winStreak: 0, updatedAt: serverTimestamp() });
+// Sign-up: the name and the profile pointing at it, in one write (what reserveUsername does).
+const claim = (uid, id, name, profile = newProfile(name)) => {
+  const b = writeBatch(db(uid));
+  b.set(nameDoc(uid, id), { uid, name });
+  b.set(profOf(uid), profile);
+  return b.commit();
+};
+const NAMER = 'namer-uid', TWICE = 'twice-uid';
+await deny('claiming a name without a profile that names it', () => setDoc(nameDoc(NAMER, 'namey'), { uid: NAMER, name: 'Namey' }));
+await allow('signing up: a free, valid name and its profile together', () => claim(NAMER, 'namey', 'Namey'));
 await allow('anyone (even signed out) checking whether a name is taken', () => getDoc(nameDoc(null, 'namey')));
 await allow('checking a name nobody has', () => getDoc(nameDoc(GUEST, 'nobody')));
 await deny('listing every username (a name -> uid directory)', () => getDocs(collection(db(OUTSIDER), 'usernames')));
 await deny('listing usernames signed out', () => getDocs(collection(env.unauthenticatedContext().firestore(), 'usernames')));
-await deny('taking a name someone already owns', () => setDoc(nameDoc(GUEST, 'namey'), { uid: GUEST, name: 'namey' }));
+await deny('taking a name someone already owns', () => claim(TWICE, 'namey', 'namey'));
 await deny('claiming a name for someone else', () => setDoc(nameDoc(GUEST, 'gname'), { uid: OUTSIDER, name: 'gname' }));
 await deny('claiming a name signed out', () => setDoc(nameDoc(null, 'anon'), { uid: 'x', name: 'anon' }));
-await deny('a name longer than 6 characters', () => setDoc(nameDoc(GUEST, 'toolongname'), { uid: GUEST, name: 'toolongname' }));
-await deny('a name shorter than 3 characters', () => setDoc(nameDoc(GUEST, 'ab'), { uid: GUEST, name: 'ab' }));
-await deny('a name with spaces or symbols', () => setDoc(nameDoc(GUEST, 'a b!'), { uid: GUEST, name: 'a b!' }));
-await deny('an upper-case document id (names are stored lower-cased)', () => setDoc(nameDoc(GUEST, 'GUEST'), { uid: GUEST, name: 'GUEST' }));
-await deny('extra fields on a public username document', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'Gname', bio: 'x'.repeat(5000) }));
-await deny('a stored name that does not match the document id', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'Namey' }));
-await deny('a username document without its name', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST }));
-await allow('the stored name may keep its capitals', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'GnAmE' }));
-await deny('deleting someone else\'s name', () => deleteDoc(nameDoc(GUEST, 'namey')));
-await allow('releasing your own name', () => deleteDoc(nameDoc(HOST, 'namey')));
+await deny('a name longer than 6 characters', () => claim(TWICE, 'toolongname', 'toolongname'));
+await deny('a name shorter than 3 characters', () => claim(TWICE, 'ab', 'ab'));
+await deny('a name with spaces or symbols', () => claim(TWICE, 'a b!', 'a b!'));
+await deny('an upper-case document id (names are stored lower-cased)', () => claim(TWICE, 'TWICE', 'TWICE'));
+await deny('extra fields on a public username document', () => { const b = writeBatch(db(TWICE)); b.set(nameDoc(TWICE, 'twice'), { uid: TWICE, name: 'Twice', bio: 'x'.repeat(5000) }); b.set(profOf(TWICE), newProfile('Twice')); return b.commit(); });
+await deny('a stored name that does not match the document id', () => { const b = writeBatch(db(TWICE)); b.set(nameDoc(TWICE, 'twice'), { uid: TWICE, name: 'Namey' }); b.set(profOf(TWICE), newProfile('Twice')); return b.commit(); });
+await deny('a username document without its name', () => { const b = writeBatch(db(TWICE)); b.set(nameDoc(TWICE, 'twice'), { uid: TWICE }); b.set(profOf(TWICE), newProfile('Twice')); return b.commit(); });
+await allow('the stored name may keep its capitals', () => claim(TWICE, 'twice', 'TwIcE'));
+// One name per account.
+await deny('claiming a second name while the profile still names the first', () => setDoc(nameDoc(TWICE, 'twice2'), { uid: TWICE, name: 'twice2' }));
+await deny('a second name, moving the profile to it but keeping the first', () => { const b = writeBatch(db(TWICE)); b.set(nameDoc(TWICE, 'twice2'), { uid: TWICE, name: 'Twice2' }); b.update(profOf(TWICE), { username: 'Twice2', updatedAt: serverTimestamp() }); return b.commit(); });
+await deny('a profile naming a name you do not own', () => setDoc(profOf(TWICE), newProfile('Namey')));
+await deny('a profile naming a name nobody reserved', () => setDoc(profOf(TWICE), newProfile('Ghost')));
+await allow('renaming: the new name, the old one released and the profile moved, together', () => { const b = writeBatch(db(TWICE)); b.set(nameDoc(TWICE, 'twice2'), { uid: TWICE, name: 'Twice2' }); b.delete(nameDoc(TWICE, 'twice')); b.update(profOf(TWICE), { username: 'Twice2', updatedAt: serverTimestamp() }); return b.commit(); });
+await allow('saving the profile (avatar) under the name you own', () => setDoc(profOf(TWICE), { ...newProfile('Twice2'), gender: 'female' }));
+await reserveName(TWICE, 'TWICEOLD12');   // an older (up to 12 character) reserved name the account still owns
+await seedProfile(TWICE, { username: 'TWICEOLD12', winStreak: 0 });
+await allow('an older reserved name keeps working for the profile', () => setDoc(profOf(TWICE), { ...newProfile('TWICEOLD12'), gender: 'male' }));
+await deny("deleting someone else's name", () => deleteDoc(nameDoc(GUEST, 'namey')));
+await allow('releasing your own name (account deletion)', () => deleteDoc(nameDoc(NAMER, 'namey')));
+await allow('then deleting the profile', () => deleteDoc(profOf(NAMER)));
 
 await env.cleanup();
 console.log(`\n${n - failures}/${n} rules checks passed`);

@@ -287,12 +287,16 @@ service cloud.firestore {
     match /usernames/{name} {
       allow get: if true;
       allow list: if false;
-      // Exactly { uid, name }: these documents are public, so they may not carry anything else.
+      // Exactly { uid, name }: these documents are public, so they may not carry anything else. One name per account:
+      // the caller's profile must name this one after the write (sign-up and renames write both together; the profile
+      // rules make a rename release the old name).
       allow create: if request.auth != null
         && request.resource.data.keys().hasOnly(['uid', 'name'])
         && request.resource.data.uid == request.auth.uid
         && name.matches('^[a-z0-9_]{3,6}$')
-        && request.resource.data.name is string && request.resource.data.name.lower() == name;
+        && request.resource.data.name is string && request.resource.data.name.lower() == name
+        && existsAfter(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.username.lower() == name;
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid;
     }
@@ -316,9 +320,20 @@ service cloud.firestore {
         return after == before || after == 0
           || (after == before + 1 && request.time > resource.data.updatedAt + duration.value(8, 's'));
       }
+      // The profile always names a username the player owns (after this write: reserving a name writes both together).
+      function ownsProfileName() {
+        let path = /databases/$(database)/documents/usernames/$(request.resource.data.username.lower());
+        return existsAfter(path) && getAfter(path).data.uid == me();
+      }
+      // Renaming must release the old name in the same write, so an account never holds two names.
+      function oldNameReleased() {
+        let before = resource.data.username.lower();
+        let path = /databases/$(database)/documents/usernames/$(before);
+        return before == request.resource.data.username.lower() || !existsAfter(path) || getAfter(path).data.uid != me();
+      }
       allow read, delete: if signedIn() && me() == uid;
-      allow create: if signedIn() && me() == uid && profileFields() && request.resource.data.winStreak <= 1;
-      allow update: if signedIn() && me() == uid && profileFields() && streakStep();
+      allow create: if signedIn() && me() == uid && profileFields() && request.resource.data.winStreak <= 1 && ownsProfileName();
+      allow update: if signedIn() && me() == uid && profileFields() && streakStep() && ownsProfileName() && oldNameReleased();
     }
   }
 }
