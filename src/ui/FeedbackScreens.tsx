@@ -5,12 +5,17 @@ import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { Art, ArtButton, FloatingDecor, GameCanvas } from './primitives';
 import { BackCloud, FrontCloud } from './motion';
 
+/** Every `returnTo` the app sends to the oops / no-internet screens. */
+const RETURN_ROUTES = ['/login', '/signup', '/settings', '/logout', '/delete-account', '/online-lobby'] as const;
+
 export function FeedbackScreen({ offline = false }: { offline?: boolean }) {
   const router = useRouter();
   const { returnTo } = useLocalSearchParams<{returnTo?:string}>();
   const [retrying, setRetrying] = useState(false);
   useEffect(() => { playSfx('errorPopup'); }, []);
-  const goBack = () => { if(returnTo)router.replace(returnTo as Href);else if(router.canGoBack())router.back();else router.dismissTo('/home'); };
+  // Only the screens that send players here may be returned to: a crafted link can't redirect anywhere else.
+  const back = typeof returnTo === 'string' && (RETURN_ROUTES as readonly string[]).includes(returnTo) ? returnTo as Href : null;
+  const goBack = () => { if(back)router.replace(back);else if(router.canGoBack())router.back();else router.dismissTo('/home'); };
   const retry = () => {
     if(Platform.OS==='web' && typeof navigator!=='undefined' && !navigator.onLine){setRetrying(true);setTimeout(()=>setRetrying(false),1000);return;}
     goBack();

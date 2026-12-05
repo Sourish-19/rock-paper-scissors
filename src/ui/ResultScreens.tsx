@@ -185,7 +185,7 @@ export function OnlineResultScreen() {
       if (!snapshot.exists()) { setRoom(null); setMessage('ROOM CLOSED'); return; }
       const next = snapshot.data() as Room;
       setRoom(next);
-      if (next.status === 'playing' && (next.matchId ?? 0) > result.matchId) router.replace({pathname:'/game/multiplayer',params:{roomId:result.roomId,myUid:result.myUid}});
+      if (next.status === 'playing' && (next.matchId ?? 0) > result.matchId) router.replace({pathname:'/game/multiplayer',params:{roomId:result.roomId}});
     },() => setMessage('CONNECTION LOST. TRY AGAIN.'));
   },[result,router]);
   const waitingForFriend = useDots('WAITING FOR YOUR FRIEND...');

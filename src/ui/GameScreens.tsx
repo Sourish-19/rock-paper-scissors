@@ -12,6 +12,8 @@ import { ConnectionScreen } from './ConnectionScreen';
 import { useRoomConnection } from './useRoomConnection';
 import { claimCommitTimeout, claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
 import { loadMoveSecret } from './moveSecret';
+import { ROOM_CODE_PATTERN } from './roomCode';
+import { useSignedInUid } from './useSignedInUid';
 import { playResultSounds, playSfx } from '@/lib/sfx';
 
 type Phase = 'selecting'|'waiting'|'counting'|'reveal'|'feedback';
@@ -278,7 +280,11 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
 
 export function MultiplayerGameScreen() {
   const router=useRouter();
-  const {roomId,myUid}=useLocalSearchParams<{roomId?:string;myUid?:string}>();
+  const params=useLocalSearchParams<{roomId?:string}>();
+  // Only a well-formed code is used, and the player is whoever is signed in: a link cannot choose the seat.
+  const roomId=params.roomId&&ROOM_CODE_PATTERN.test(params.roomId)?params.roomId:undefined;
+  const signedInUid=useSignedInUid();
+  const myUid=signedInUid??undefined;
   const [room,setRoom]=useState<Room|null>(null);
   const [overlay,setOverlay]=useState<Overlay>(null);
   const [left,setLeft]=useState(false);
@@ -315,6 +321,8 @@ export function MultiplayerGameScreen() {
   const reconnecting=connection.reconnecting||room?.disconnect?.uid===myUid;
   const suspended=ended||reconnecting||!!room?.disconnect;
   useAndroidBack(()=>{if(suspended)void quit();else setOverlay(current=>current?null:'quit');});
+  // Still restoring the session after a cold start: wait, rather than flash "match ended".
+  if(signedInUid===undefined)return <GameCanvas background="game_screen/grass_Background.png"><Label x={20} y={400} w={353} size={17}>CONNECTING...</Label></GameCanvas>;
   if(ended)return <ConnectionScreen state="ended" reason={unavailable||!roomId||!myUid?'closed':left||room?.endedReason==='left'?'left':'disconnect'} onLeave={()=>{void quit();}}/>;
   if(reconnecting)return <ConnectionScreen state="reconnecting" onLeave={()=>{void quit();}}/>;
   if(room?.disconnect)return <ConnectionScreen state="disconnected" seconds={connection.seconds} onLeave={()=>{void quit();}}/>;

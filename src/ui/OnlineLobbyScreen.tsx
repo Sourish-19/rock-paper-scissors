@@ -48,7 +48,7 @@ export default function OnlineLobbyScreen() {
   },[code]);
   useEffect(()=>{
     if(busy!=='entering'||!code)return;
-    const timer=setTimeout(()=>router.replace({pathname:'/game/multiplayer',params:{roomId:code,myUid:uid}}),900);
+    const timer=setTimeout(()=>router.replace({pathname:'/game/multiplayer',params:{roomId:code}}),900);
     return()=>clearTimeout(timer);
   },[busy,code,uid,router]);
   const create = async(rounds:number)=>{
