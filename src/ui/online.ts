@@ -1,6 +1,6 @@
 import { doc, runTransaction, serverTimestamp, Timestamp, type DocumentReference } from 'firebase/firestore';
 import { connectionDecision, type Disconnect, type Presence, type ServerTime } from './connectionPolicy';
-import { createMoveSecret, forgetMoveSecret, loadMoveSecret } from './moveSecret';
+import { commitOf, forgetMoveSecret, loadMoveSecret, newMoveSecret, storeMoveSecret } from './moveSecret';
 import { db } from '@/lib/firebase';
 import type { Choice, UserProfile } from '@/store/gameStore';
 
@@ -143,13 +143,16 @@ const seatOf=(room:Room,uid:string):Seat|null=>room.creator.uid===uid?'creator':
 
 /** Commits a hidden move: only sha256("<move>:<secret>") goes into the room until both players have chosen. */
 export async function submitOnlineMove(code:string,uid:string,matchId:number,round:number,move:Move) {
-  const {commit}=await createMoveSecret(code,matchId,round,move);
+  const secret=newMoveSecret(move),commit=await commitOf(secret);
   return runTransaction(db,async transaction=>{
     const ref=roomRef(code),snapshot=await transaction.get(ref);
     if(!snapshot.exists())return false;
     const room=snapshot.data() as Room;
     const seat=seatOf(room,uid);
+    // Already committed (e.g. an earlier attempt landed despite a network error): keep that secret, change nothing.
     if(!seat||room.status!=='playing'||room.disconnect||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundChoices[round]?.[`${seat}Commit`])return false;
+    // No commit of ours yet: keep this secret before the commit can land, so the reveal can always match it.
+    await storeMoveSecret(code,matchId,round,secret);
     // The server time of the commit starts the opponent's 30 s commit timeout (see claimCommitTimeout).
     transaction.update(ref,{[`roundChoices.${round}.${seat}Commit`]:commit,[`roundChoices.${round}.${seat}CommittedAt`]:serverTimestamp()});
     return true;

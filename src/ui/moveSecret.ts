@@ -11,12 +11,24 @@ export type MoveSecret = { move: Move; salt: string };
 const key = (code: string, matchId: number, round: number) => `rps-move:${code}:${matchId}:${round}`;
 const toHex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 
-export async function createMoveSecret(code: string, matchId: number, round: number, move: Move) {
-  const secret: MoveSecret = { move, salt: toHex(Crypto.getRandomBytes(16)) };
-  try { await AsyncStorage.setItem(key(code, matchId, round), JSON.stringify(secret)); } catch { /* memory copy below still works */ }
+/** sha256("<move>:<salt>"), the commitment the room holds until the reveal. */
+export async function commitOf(secret: MoveSecret) {
+  return (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${secret.move}:${secret.salt}`)).toLowerCase();
+}
+
+/** A fresh secret for `move` (not stored yet: see storeMoveSecret). */
+export function newMoveSecret(move: Move): MoveSecret {
+  return { move, salt: toHex(Crypto.getRandomBytes(16)) };
+}
+
+/**
+ * Keeps the secret for this round on the phone (and across an app restart) until it is revealed. Stored only once
+ * the room is known to hold no commit of ours yet, so a commit retried after an ambiguous network error, which may
+ * already be on the server, never loses the secret that matches it.
+ */
+export async function storeMoveSecret(code: string, matchId: number, round: number, secret: MoveSecret) {
   memory.set(key(code, matchId, round), secret);
-  const commit = (await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${move}:${secret.salt}`)).toLowerCase();
-  return { secret, commit };
+  try { await AsyncStorage.setItem(key(code, matchId, round), JSON.stringify(secret)); } catch { /* memory copy still works */ }
 }
 
 const memory = new Map<string, MoveSecret>();
