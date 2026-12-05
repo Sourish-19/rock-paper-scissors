@@ -4,7 +4,8 @@ import { useRouter } from 'expo-router';
 import { onAuthStateChanged } from 'firebase/auth';
 import { onSnapshot, runTransaction } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
-import { useGameStore } from '@/store/gameStore';
+import { STREAK_MAX, useGameStore } from '@/store/gameStore';
+import { syncedStreak } from '@/lib/profileSync';
 import { Art, ArtButton, BackButton, Bob, box, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, focusAtEnd, Enter } from './primitives';
 import { BackCloud, FrontCloud, useDots } from './motion';
 import { ShareSheet } from './ShareSheet';
@@ -41,7 +42,8 @@ export default function OnlineLobbyScreen() {
     if (!user) throw new Error('Signed out');
     const username = await adoptReservedUsername(user);
     const { userProfile: profile, winStreak: streak } = useGameStore.getState();
-    return { ...profile, crowns: streak, username, uid: user.uid, score: 0 };
+    // The rules accept at most the saved streak + 1 (the phone may be a step ahead while the profile catches up).
+    return { ...profile, crowns: Math.min(streak, syncedStreak() + 1, STREAK_MAX), username, uid: user.uid, score: 0 };
   };
   useEffect(()=>onAuthStateChanged(auth,user=>{ if(user)setUid(user.uid); else router.replace('/login'); }),[router]);
   useEffect(()=>{

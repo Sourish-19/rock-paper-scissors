@@ -48,6 +48,9 @@ await env.clearFirestore();
 // The standard players' reserved usernames (room names must be the player's own reserved name).
 const reserveName = (uid, name) => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'usernames', name.toLowerCase()), { uid, name }));
 await reserveName(HOST, 'HOSTY'); await reserveName(GUEST, 'GUESTY'); await reserveName(OUTSIDER, 'OUTSY');
+// ...and their saved profiles (room crowns may be at most the saved streak + 1).
+const seedProfile = (uid, data) => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'profiles', uid), { gender: 'male', updatedAt: ago(60), ...data }));
+await seedProfile(HOST, { username: 'HOSTY', winStreak: 5 }); await seedProfile(GUEST, { username: 'GUESTY', winStreak: 5 }); await seedProfile(OUTSIDER, { username: 'OUTSY', winStreak: 5 });
 
 // ---------------------------------------------------------------- create, read
 await allow('host creates a valid room', () => setDoc(room(HOST, '100001'), newRoom('100001')));
@@ -61,6 +64,12 @@ await deny('extra fields on a new room', () => setDoc(room(HOST, '100008'), newR
 await deny('a room under a forged name nobody reserved (display name set by hand)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'IM_THE_ADMIN') })));
 await deny('a room under someone else\'s reserved name (impersonation)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'GUESTY') })));
 await allow('the reserved name in any letter case', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'HoStY') })));
+// Crowns: at most the saved streak (5 for the standard players) + 1, and never above 999.
+await deny('room crowns beyond the saved streak + 1 (a faked streak)', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 7 } })));
+await deny('room crowns above the 999 cap', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 100000 } })));
+await allow('room crowns one ahead of the saved streak (the profile catching up)', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 6 } })));
+await reserveName('noprofile-uid', 'NOPRO');
+await deny('a room from an account with no saved profile', () => setDoc(doc(db('noprofile-uid'), 'rooms', '100014'), newRoom('100014', { creator: player('noprofile-uid', 'NOPRO') })));
 await reserveName(GUEST, 'GUESTLONG7');   // reserved back when names could be up to 12 characters
 await allow('an older reserved name of up to 12 characters still counts', () => setDoc(room(GUEST, '100012'), newRoom('100012', { creator: player(GUEST, 'GUESTLONG7') })));
 await allow('anyone signed in reads a waiting room by its code (to join it)', () => getDoc(room(OUTSIDER, '100001')));
@@ -261,16 +270,32 @@ await deny('guest deleting a live match', () => deleteDoc(room(GUEST, '100062'))
 await allow('host closing their room', () => deleteDoc(room(HOST, '100062')));
 
 // ---------------------------------------------------------------- profiles
-const profile = (over = {}) => ({ username: 'HOSTY', gender: 'female', winStreak: 3, updatedAt: serverTimestamp(), ...over });
-await allow('saving your own profile', () => setDoc(doc(db(HOST), 'profiles', HOST), profile()));
-await allow('reading your own profile', () => getDoc(doc(db(HOST), 'profiles', HOST)));
-await deny('reading someone else\'s profile', () => getDoc(doc(db(GUEST), 'profiles', HOST)));
-await deny('writing someone else\'s profile', () => setDoc(doc(db(GUEST), 'profiles', HOST), profile({ winStreak: 0 })));
-await deny('a negative streak', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ winStreak: -1 })));
-await deny('an unknown avatar', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ gender: 'robot' })));
-await deny('extra fields on a profile', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ admin: true })));
-await deny('a phone-made update time', () => setDoc(doc(db(HOST), 'profiles', HOST), profile({ updatedAt: Timestamp.now() })));
-await allow('deleting your own profile', () => deleteDoc(doc(db(HOST), 'profiles', HOST)));
+const PROF = 'prof-uid';
+await reserveName(PROF, 'PROFY');
+const profDoc = uid => doc(db(uid), 'profiles', PROF);
+const profile = (over = {}) => ({ username: 'PROFY', gender: 'female', winStreak: 1, updatedAt: serverTimestamp(), ...over });
+await deny('a new profile starting above a streak of 1', () => setDoc(profDoc(PROF), profile({ winStreak: 2 })));
+await allow('creating your own profile (streak 0 or 1)', () => setDoc(profDoc(PROF), profile()));
+await allow('reading your own profile', () => getDoc(profDoc(PROF)));
+await deny("reading someone else's profile", () => getDoc(profDoc(GUEST)));
+await deny("writing someone else's profile", () => setDoc(profDoc(GUEST), profile({ winStreak: 0 })));
+await deny('a negative streak', () => setDoc(profDoc(PROF), profile({ winStreak: -1 })));
+await deny('an unknown avatar', () => setDoc(profDoc(PROF), profile({ gender: 'robot' })));
+await deny('extra fields on a profile', () => setDoc(profDoc(PROF), profile({ admin: true })));
+await deny('a phone-made update time', () => setDoc(profDoc(PROF), profile({ updatedAt: Timestamp.now() })));
+await deny('a streak +1 straight after the previous write (faster than any real win)', () => setDoc(profDoc(PROF), profile({ winStreak: 2 })));
+await allow('changing the avatar keeps the streak', () => setDoc(profDoc(PROF), profile({ gender: 'male' })));
+await seedProfile(PROF, { username: 'PROFY', winStreak: 1, updatedAt: ago(9) });
+await deny('a streak jumping by more than one', () => setDoc(profDoc(PROF), profile({ winStreak: 3 })));
+await allow('a streak +1 at least 8 s after the previous write', () => setDoc(profDoc(PROF), profile({ winStreak: 2 })));
+await seedProfile(PROF, { username: 'PROFY', winStreak: 7, updatedAt: ago(1) });
+await deny('a streak going down without resetting', () => setDoc(profDoc(PROF), profile({ winStreak: 6 })));
+await allow('a streak reset to 0 (a loss), any time', () => setDoc(profDoc(PROF), profile({ winStreak: 0 })));
+await seedProfile(PROF, { username: 'PROFY', winStreak: 999, updatedAt: ago(60) });
+await deny('a streak above the 999 cap', () => setDoc(profDoc(PROF), profile({ winStreak: 1000 })));
+await allow('a profile at the cap can still be saved', () => setDoc(profDoc(PROF), profile({ winStreak: 999 })));
+await allow('deleting your own profile', () => deleteDoc(profDoc(PROF)));
+await deny('re-creating a deleted profile with its old streak (resets instead)', () => setDoc(profDoc(PROF), profile({ winStreak: 999 })));
 
 // ---------------------------------------------------------------- usernames
 const nameDoc = (uid, name) => doc(uid ? db(uid) : env.unauthenticatedContext().firestore(), 'usernames', name);

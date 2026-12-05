@@ -29,11 +29,18 @@ service cloud.firestore {
         let path = /databases/$(database)/documents/usernames/$(p.username.lower());
         return exists(path) && get(path).data.uid == p.uid;
       }
+      // Crowns (the win streak shown to the opponent) can't exceed the player's saved streak by more than one (the phone
+      // may be a step ahead while its profile catches up), nor the 999 cap. Solo wins can't be proven without a server:
+      // the profile rules below only bound how fast the streak can grow.
+      function fairCrowns(p) {
+        let path = /databases/$(database)/documents/profiles/$(p.uid);
+        return p.crowns is int && p.crowns >= 0 && p.crowns <= 999
+          && exists(path) && p.crowns <= get(path).data.winStreak + 1;
+      }
       function validPlayer(p) {
         return p.keys().hasOnly(['uid', 'username', 'crowns', 'gender', 'score'])
           && p.uid is string && p.username is string && p.username.size() > 0 && p.username.size() <= 20
-          && ownsName(p)
-          && p.crowns is int && p.crowns >= 0 && p.score == 0
+          && ownsName(p) && fairCrowns(p) && p.score == 0
           && (!('gender' in p) || p.gender in ['male', 'female']);
       }
 
@@ -292,14 +299,26 @@ service cloud.firestore {
 
     // The player's profile (name, avatar, win streak), so it follows them to a new phone. Owner only.
     match /profiles/{uid} {
+      function profileFields() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['username', 'gender', 'winStreak', 'updatedAt'])
+          && d.username is string && d.username.size() > 0 && d.username.size() <= 20
+          && d.gender in ['male', 'female']
+          && d.winStreak is int && d.winStreak >= 0 && d.winStreak <= 999
+          && d.updatedAt == request.time;
+      }
+      // The streak can't be proven (solo wins never leave the phone), so it is bounded instead: it may stay, reset to
+      // 0, or go up by one, at least 8 s after the profile's previous write (a legitimate best-of-3 win takes ~9.9 s).
+      // A new profile starts at 0 or 1, so deleting and re-creating it never jumps the streak.
+      function streakStep() {
+        let before = resource.data.winStreak;
+        let after = request.resource.data.winStreak;
+        return after == before || after == 0
+          || (after == before + 1 && request.time > resource.data.updatedAt + duration.value(8, 's'));
+      }
       allow read, delete: if signedIn() && me() == uid;
-      allow create, update: if signedIn() && me() == uid
-        && request.resource.data.keys().hasOnly(['username', 'gender', 'winStreak', 'updatedAt'])
-        && request.resource.data.username is string
-        && request.resource.data.username.size() > 0 && request.resource.data.username.size() <= 20
-        && request.resource.data.gender in ['male', 'female']
-        && request.resource.data.winStreak is int && request.resource.data.winStreak >= 0
-        && request.resource.data.updatedAt == request.time;
+      allow create: if signedIn() && me() == uid && profileFields() && request.resource.data.winStreak <= 1;
+      allow update: if signedIn() && me() == uid && profileFields() && streakStep();
     }
   }
 }

@@ -3,6 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { CaptureDetails } from '@/ui/capture';
 
+/** The highest win streak (and crown count) the game records; firestore.rules caps it at the same value. */
+export const STREAK_MAX = 999;
+
 export type Choice = 'rock' | 'paper' | 'scissors' | null;
 export type GameResult = 'win' | 'lose' | 'draw' | null;
 
@@ -92,7 +95,7 @@ export const useGameStore = create<GameStore>()(persist((set) => ({
     onlineResult,
     winStreak: state.onlineResult?.roomId === onlineResult.roomId && state.onlineResult?.matchId === onlineResult.matchId
       ? state.winStreak
-      : onlineResult.outcome === 'win' ? state.winStreak + 1 : onlineResult.outcome === 'lose' ? 0 : state.winStreak,
+      : onlineResult.outcome === 'win' ? Math.min(state.winStreak + 1, STREAK_MAX) : onlineResult.outcome === 'lose' ? 0 : state.winStreak,
     matchState: { ...state.matchState, gameMode: 'multi', userScore: onlineResult.me.score, computerScore: onlineResult.opponent.score },
   })),
   setUserSession: (session) => set(state => {
@@ -167,8 +170,8 @@ export const useGameStore = create<GameStore>()(persist((set) => ({
       maxRounds,
     }
   })),
-  incrementStreak: () => set((state) => ({ winStreak: state.winStreak + 1 })),
-  setWinStreak: (winStreak) => set({ winStreak }),
+  incrementStreak: () => set((state) => ({ winStreak: Math.min(state.winStreak + 1, STREAK_MAX) })),
+  setWinStreak: (winStreak) => set({ winStreak: Math.min(STREAK_MAX, Math.max(0, winStreak)) }),
   resetStreak: () => set({ winStreak: 0 }),
 }), {
   name:'rps-player-progress-v1',
