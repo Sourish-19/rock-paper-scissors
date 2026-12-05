@@ -161,6 +161,30 @@ await allow('a new request after a denial', () => updateDoc(room(HOST, '100051')
 await seed('100052', { ...finished('100052'), rematch: { requestedBy: GUEST }, exits: { creatorExited: false, joinerExited: true } });
 await deny('accepting after the requester went home (no ghost match)', () => updateDoc(room(HOST, '100052'), { status: 'playing', currentRound: 1, 'creator.score': 0, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null }));
 
+const acceptWith = over => ({ status: 'playing', currentRound: 1, 'creator.score': 0, 'joiner.score': 0, roundChoices: {}, roundWinners: {}, exits: { creatorExited: false, joinerExited: false }, rematch: null, matchId: 1, startedAt: serverTimestamp(), presence: {}, disconnect: null, endedReason: null, ...over });
+await seed('100053', { ...finished('100053'), rematch: { requestedBy: GUEST } });
+await deny('a rematch pushing the expiry far into the future', () => updateDoc(room(HOST, '100053'), acceptWith({ expireAt: later(24 * 5) })));
+await allow('a rematch renewing the expiry by a day', () => updateDoc(room(HOST, '100053'), acceptWith({ expireAt: later(24) })));
+
+// ---------------------------------------------------------------- expiry: rooms past expireAt are dead (no TTL on Spark)
+await seed('100070', newRoom('100070', { expireAt: ago(60) }));
+await deny('an outsider reading an expired waiting room', () => getDoc(room(OUTSIDER, '100070')));
+await deny('joining an expired room', () => updateDoc(room(GUEST, '100070'), { joiner: player(GUEST, 'GUESTY'), status: 'ready' }));
+await allow('the host still reading their expired room', () => getDoc(room(HOST, '100070')));
+await deny('an outsider deleting an expired room', () => deleteDoc(room(OUTSIDER, '100070')));
+await deny('re-creating a room over an expired one (codes must be retried instead)', () => setDoc(room(OUTSIDER, '100070'), { ...newRoom('100070'), creator: player(OUTSIDER, 'O') }));
+await seed('100071', playingRoom('100071', { expireAt: ago(60) }));
+await deny('playing on in an expired match', () => updateDoc(room(HOST, '100071'), { 'roundChoices.1.creatorCommit': commitOf('rock', secret()) }));
+await deny('a heartbeat in an expired match', () => updateDoc(room(HOST, '100071'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true } }));
+await allow('quitting an expired match', () => updateDoc(room(GUEST, '100071'), { 'exits.joinerExited': true, status: 'finished', endedReason: 'left' }));
+await allow('the guest deleting an expired room', () => deleteDoc(room(GUEST, '100071')));
+await seed('100072', newRoom('100072', { status: 'ready', joiner: player(GUEST, 'GUESTY'), expireAt: ago(60) }));
+await deny('starting a match in an expired room', () => updateDoc(room(HOST, '100072'), { status: 'playing' }));
+await allow('the guest leaving an expired lobby', () => updateDoc(room(GUEST, '100072'), { joiner: null, status: 'waiting' }));
+const { expireAt: _dropped, ...noExpiry } = playingRoom('100073');
+await seed('100073', noExpiry);
+await deny('playing in a room with no expiry at all (treated as expired)', () => updateDoc(room(HOST, '100073'), { 'roundChoices.1.creatorCommit': commitOf('rock', secret()) }));
+
 // ---------------------------------------------------------------- leaving and deleting
 await seed('100060', finished('100060'));
 await deny('an outsider reading a finished match', () => getDoc(room(OUTSIDER, '100060')));

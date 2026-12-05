@@ -182,7 +182,7 @@ service cloud.firestore {
           && old().get('rematch', null) != null && old().rematch.requestedBy != me()
           && old().rematch.get('deniedBy', null) == null
           && changed().hasOnly(['status', 'currentRound', 'creator', 'joiner', 'roundChoices', 'roundWinners', 'exits',
-                                'rematch', 'matchId', 'startedAt', 'presence', 'disconnect', 'endedReason'])
+                                'rematch', 'matchId', 'startedAt', 'presence', 'disconnect', 'endedReason', 'expireAt'])
           && nu().status == 'playing' && nu().currentRound == 1
           && nu().creator.diff(old().creator).affectedKeys().hasOnly(['score']) && nu().creator.score == 0
           && nu().joiner.diff(old().joiner).affectedKeys().hasOnly(['score']) && nu().joiner.score == 0
@@ -190,7 +190,22 @@ service cloud.firestore {
           && nu().exits == {'creatorExited': false, 'joinerExited': false}
           && nu().rematch == null && nu().matchId == old().get('matchId', 0) + 1
           && nu().startedAt == request.time && nu().presence == {}
-          && nu().disconnect == null && nu().endedReason == null;
+          && nu().disconnect == null && nu().endedReason == null
+          // A rematch may renew the room's expiry (so a long session is not cut off), within the usual window.
+          && (!('expireAt' in changed()) || validExpiry(nu().expireAt));
+      }
+
+      // ---- expiry -------------------------------------------------------------------------------------------------
+      // Every room expires a day after it is made (or after its latest rematch). The Spark plan has no TTL, so expired
+      // rooms are never deleted for us: instead they are dead here. Nobody outside can read or join one, nobody can
+      // play on in one, but its players can still leave it or delete it.
+      function validExpiry(t) {
+        return t is timestamp && t > request.time && t < request.time + duration.value(2, 'd');
+      }
+      function live() { return 'expireAt' in old() && request.time < old().expireAt; }
+      function leaving() {
+        let c = changed();
+        return c.hasAny(['exits']) || (c.hasOnly(['joiner', 'status']) && nu().joiner == null);
       }
 
       // ---- create / read / delete ----------------------------------------------------------------------------------
@@ -206,13 +221,14 @@ service cloud.firestore {
           && d.get('matchId', 0) == 0
           // The phone's clock in ms (display only; never trusted for timing), so a number, not free-form data.
           && d.createdAt is int && d.createdAt > 0
-          // Rooms carry an expiry for Firestore's TTL clean-up; it cannot be pushed far into the future.
-          && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt < request.time + duration.value(2, 'd');
+          // The expiry (see live()) cannot be pushed far into the future.
+          && validExpiry(d.expireAt);
       }
 
       // Get one room by its code; nobody can list every room. Once a guest is seated only the two players can read
-      // it: outsiders may only see a room that is still waiting for a guest (to join it), or learn that a code is free.
-      allow get: if signedIn() && (resource == null || isPlayer() || resource.data.status == 'waiting');
+      // it: outsiders may only see a live room that is still waiting for a guest (to join it), or learn that a code
+      // is free.
+      allow get: if signedIn() && (resource == null || isPlayer() || (resource.data.status == 'waiting' && live()));
       allow list: if false;
       allow create: if signedIn() && validNewRoom();
       // Route on the fields a write touches, so each request checks only the one or two transitions it could be
@@ -229,9 +245,11 @@ service cloud.firestore {
           : c.hasOnly(['joiner', 'status']) ? (joinRoom() || guestLeaves())
           : false;
       }
-      allow update: if signedIn() && route();
-      // The host can always close the room; the guest may delete a finished room the host has already left.
-      allow delete: if signedIn() && (isCreator() || (isJoiner() && old().status == 'finished' && old().exits.creatorExited));
+      allow update: if signedIn() && route() && (live() || leaving());
+      // The host can always close the room; the guest may delete a finished room the host has already left;
+      // either player may delete an expired room.
+      allow delete: if signedIn() && (isCreator() || (isJoiner() && old().status == 'finished' && old().exits.creatorExited)
+                                      || (isPlayer() && !live()));
     }
 
     // Unique usernames: one document per lowercased name, holding only the owner's uid. Anyone may check

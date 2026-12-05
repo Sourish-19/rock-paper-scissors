@@ -1,4 +1,4 @@
-import { doc, runTransaction, serverTimestamp, type DocumentReference } from 'firebase/firestore';
+import { doc, runTransaction, serverTimestamp, Timestamp, type DocumentReference } from 'firebase/firestore';
 import { connectionDecision, type Disconnect, type Presence, type ServerTime } from './connectionPolicy';
 import { createMoveSecret, forgetMoveSecret, loadMoveSecret } from './moveSecret';
 import { db } from '@/lib/firebase';
@@ -19,9 +19,15 @@ export type Room = {
   presence?:Record<string,Presence>;
   disconnect?:Disconnect|null;
   endedReason?:'disconnect'|'left'|null;
-  /** When Firestore's TTL policy may delete the room (set at creation). */
+  /** When the room dies (firestore.rules refuses joining and playing after it); set at creation, renewed by a rematch. */
   expireAt?:ServerTime;
 };
+/**
+ * A room lives a day from creation or from its latest rematch. The Spark plan has no TTL, so expired rooms are not
+ * deleted for us: the rules treat them as dead, and players delete them on the way out.
+ */
+export const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
+export const roomExpiry = () => Timestamp.fromMillis(Date.now() + ROOM_LIFETIME_MS);
 export const winner = (a: Move, b: Move) => a === b ? 'draw' : (a === 'rock' && b === 'scissors') || (a === 'paper' && b === 'rock') || (a === 'scissors' && b === 'paper') ? 'creator' : 'joiner';
 export const roomRef = (code: string): DocumentReference => doc(db,'rooms',code);
 
@@ -51,7 +57,7 @@ export async function acceptRematch(code: string, uid: string) {
     if(room.status!=='finished'||!room.joiner||!room.rematch||room.rematch.requestedBy===uid||![room.creator.uid,room.joiner.uid].includes(uid))return;
     // A player who already went home cannot be pulled into a new match.
     if(room.exits.creatorExited||room.exits.joinerExited)throw new Error('Friend left');
-    transaction.update(ref,{status:'playing',currentRound:1,'creator.score':0,'joiner.score':0,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},rematch:null,matchId:(room.matchId??0)+1,startedAt:serverTimestamp(),presence:{},disconnect:null,endedReason:null});
+    transaction.update(ref,{status:'playing',currentRound:1,'creator.score':0,'joiner.score':0,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},rematch:null,matchId:(room.matchId??0)+1,startedAt:serverTimestamp(),presence:{},disconnect:null,endedReason:null,expireAt:roomExpiry()});
   });
 }
 
@@ -77,7 +83,7 @@ export async function leaveFinishedRoom(code:string,uid:string) {
     if(!seat)return;
     // A rematch accepted at the same moment ends as "left", like quitting from the match itself.
     if(room.status==='playing')transaction.update(ref,{[`exits.${seat}`]:true,status:'finished',endedReason:'left'});
-    // The last player out removes the finished room, so rooms do not pile up (the rest expire through TTL).
+    // The last player out removes the finished room, so rooms do not pile up (abandoned ones die at expireAt).
     else if(seat==='creatorExited'?room.exits.joinerExited:room.exits.creatorExited)transaction.delete(ref);
     else transaction.update(ref,{[`exits.${seat}`]:true});
   });
