@@ -12,13 +12,13 @@ import * as Crypto from 'expo-crypto';
 import { roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
 import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from './roomCode';
 import { rememberRoom } from './recentRooms';
+import { adoptReservedUsername } from './accountName';
 import { useAndroidBack } from './useAndroidBack';
 import { captureScreen } from './capture';
 import { playSfx } from '@/lib/sfx';
 
 export default function OnlineLobbyScreen() {
   const router = useRouter();
-  const { userProfile, winStreak } = useGameStore();
   // Rooms are protected by Firestore rules, so players act as their signed-in Firebase account.
   const [uid,setUid] = useState(()=>auth.currentUser?.uid ?? '');
   const [mode,setMode] = useState<'entry'|'create'|'join'>('entry');
@@ -34,8 +34,15 @@ export default function OnlineLobbyScreen() {
   const canvasRef = useRef<View>(null), backLayer = useRef<View>(null), buttonLayer = useRef<View>(null);
   const captureInvite = async () => ({ uri: await captureScreen(canvasRef,[backLayer,buttonLayer]), filename: `rps-room-${code}.png` });
   const isHost = room?.creator.uid === uid;
-  // The crown number on player cards is the player's current win streak, as on Home.
-  const player: Player = { ...userProfile, crowns: winStreak, username: auth.currentUser?.displayName || userProfile.username, uid, score:0 };
+  // The player as written into a room: always their own reserved username (firestore.rules checks it), never a display
+  // name set some other way. The crown number on player cards is the player's current win streak, as on Home.
+  const roomPlayer = async (): Promise<Player> => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Signed out');
+    const username = await adoptReservedUsername(user);
+    const { userProfile: profile, winStreak: streak } = useGameStore.getState();
+    return { ...profile, crowns: streak, username, uid: user.uid, score: 0 };
+  };
   useEffect(()=>onAuthStateChanged(auth,user=>{ if(user)setUid(user.uid); else router.replace('/login'); }),[router]);
   useEffect(()=>{
     if(!code)return;
@@ -54,6 +61,7 @@ export default function OnlineLobbyScreen() {
   const create = async(rounds:number)=>{
     setBusy('creating');setMessage('');
     try{
+      const player=await roomPlayer();
       // Codes come from a CSPRNG; a code already in use (or refused: someone else's seated or expired room) is retried.
       const created=await claimFreshCode(()=>roomCodeFrom(Crypto.getRandomBytes),candidate=>runTransaction(db,async t=>{
         const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
@@ -84,6 +92,8 @@ export default function OnlineLobbyScreen() {
     if(!ROOM_CODE_PATTERN.test(entered)){setMessage('ENTER THE SIX-DIGIT ROOM CODE');return;}
     setBusy('joining');setMessage('');
     try{
+      const player=await roomPlayer().catch(()=>null);
+      if(!player){setMessage('COULD NOT JOIN ROOM');return;}
       await runTransaction(db,async t=>{
         const ref=roomRef(entered);const snap=await t.get(ref);
         if(!snap.exists())throw new Error('ROOM NOT FOUND');

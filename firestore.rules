@@ -23,9 +23,16 @@ service cloud.firestore {
       function noDisconnect() { return old().get('disconnect', null) == null; }
       function noExits() { return !old().exits.creatorExited && !old().exits.joinerExited; }
 
+      // The name shown to the opponent must be the player's own reserved username (usernames/{lower-cased name}), not
+      // a display name set some other way (anyone can set their Firebase display name to anything).
+      function ownsName(p) {
+        let path = /databases/$(database)/documents/usernames/$(p.username.lower());
+        return exists(path) && get(path).data.uid == p.uid;
+      }
       function validPlayer(p) {
         return p.keys().hasOnly(['uid', 'username', 'crowns', 'gender', 'score'])
           && p.uid is string && p.username is string && p.username.size() > 0 && p.username.size() <= 20
+          && ownsName(p)
           && p.crowns is int && p.crowns >= 0 && p.score == 0
           && (!('gender' in p) || p.gender in ['male', 'female']);
       }

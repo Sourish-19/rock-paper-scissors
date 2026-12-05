@@ -45,6 +45,9 @@ const read = async code => {
 };
 
 await env.clearFirestore();
+// The standard players' reserved usernames (room names must be the player's own reserved name).
+const reserveName = (uid, name) => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'usernames', name.toLowerCase()), { uid, name }));
+await reserveName(HOST, 'HOSTY'); await reserveName(GUEST, 'GUESTY'); await reserveName(OUTSIDER, 'OUTSY');
 
 // ---------------------------------------------------------------- create, read
 await allow('host creates a valid room', () => setDoc(room(HOST, '100001'), newRoom('100001')));
@@ -55,6 +58,11 @@ await deny('an expiry far in the future (dodging clean-up)', () => setDoc(room(H
 await deny('starting with a head-start score', () => setDoc(room(HOST, '100006'), newRoom('100006', { creator: { ...player(HOST, 'H'), score: 2 } })));
 await deny('a creation time that is not a number', () => setDoc(room(HOST, '100007'), newRoom('100007', { createdAt: 'x'.repeat(5000) })));
 await deny('extra fields on a new room', () => setDoc(room(HOST, '100008'), newRoom('100008', { note: 'hello' })));
+await deny('a room under a forged name nobody reserved (display name set by hand)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'IM_THE_ADMIN') })));
+await deny('a room under someone else\'s reserved name (impersonation)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'GUESTY') })));
+await allow('the reserved name in any letter case', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'HoStY') })));
+await reserveName(GUEST, 'GUESTLONG7');   // reserved back when names could be up to 12 characters
+await allow('an older reserved name of up to 12 characters still counts', () => setDoc(room(GUEST, '100012'), newRoom('100012', { creator: player(GUEST, 'GUESTLONG7') })));
 await allow('anyone signed in reads a waiting room by its code (to join it)', () => getDoc(room(OUTSIDER, '100001')));
 await allow('anyone signed in learning that a code is free', () => getDoc(room(OUTSIDER, '199999')));
 await deny('listing every room', () => getDocs(collection(db(OUTSIDER), 'rooms')));
@@ -63,6 +71,8 @@ await deny('signed-out reads', () => getDoc(doc(env.unauthenticatedContext().fir
 // ---------------------------------------------------------------- lobby
 await deny('host joining their own room', () => updateDoc(room(HOST, '100001'), { joiner: player(HOST, 'H'), status: 'ready' }));
 await deny('joining with points already on the board', () => updateDoc(room(GUEST, '100001'), { joiner: { ...player(GUEST, 'G'), score: 1 }, status: 'ready' }));
+await deny('joining under a forged name', () => updateDoc(room(GUEST, '100001'), { joiner: player(GUEST, 'Real Full Name'), status: 'ready' }));
+await deny('joining under the host\'s reserved name', () => updateDoc(room(GUEST, '100001'), { joiner: player(GUEST, 'HOSTY'), status: 'ready' }));
 await allow('guest joins a waiting room', () => updateDoc(room(GUEST, '100001'), { joiner: player(GUEST, 'GUESTY'), status: 'ready' }));
 await deny('an outsider reading a room once a guest is seated', () => getDoc(room(OUTSIDER, '100001')));
 await allow('the seated guest reading the room', () => getDoc(room(GUEST, '100001')));
@@ -264,24 +274,24 @@ await allow('deleting your own profile', () => deleteDoc(doc(db(HOST), 'profiles
 
 // ---------------------------------------------------------------- usernames
 const nameDoc = (uid, name) => doc(uid ? db(uid) : env.unauthenticatedContext().firestore(), 'usernames', name);
-await allow('claiming a free, valid name for yourself', () => setDoc(nameDoc(HOST, 'hosty'), { uid: HOST, name: 'Hosty' }));
-await allow('anyone (even signed out) checking whether a name is taken', () => getDoc(nameDoc(null, 'hosty')));
+await allow('claiming a free, valid name for yourself', () => setDoc(nameDoc(HOST, 'namey'), { uid: HOST, name: 'Namey' }));
+await allow('anyone (even signed out) checking whether a name is taken', () => getDoc(nameDoc(null, 'namey')));
 await allow('checking a name nobody has', () => getDoc(nameDoc(GUEST, 'nobody')));
 await deny('listing every username (a name -> uid directory)', () => getDocs(collection(db(OUTSIDER), 'usernames')));
 await deny('listing usernames signed out', () => getDocs(collection(env.unauthenticatedContext().firestore(), 'usernames')));
-await deny('taking a name someone already owns', () => setDoc(nameDoc(GUEST, 'hosty'), { uid: GUEST, name: 'hosty' }));
-await deny('claiming a name for someone else', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: OUTSIDER, name: 'guesty' }));
+await deny('taking a name someone already owns', () => setDoc(nameDoc(GUEST, 'namey'), { uid: GUEST, name: 'namey' }));
+await deny('claiming a name for someone else', () => setDoc(nameDoc(GUEST, 'gname'), { uid: OUTSIDER, name: 'gname' }));
 await deny('claiming a name signed out', () => setDoc(nameDoc(null, 'anon'), { uid: 'x', name: 'anon' }));
 await deny('a name longer than 6 characters', () => setDoc(nameDoc(GUEST, 'toolongname'), { uid: GUEST, name: 'toolongname' }));
 await deny('a name shorter than 3 characters', () => setDoc(nameDoc(GUEST, 'ab'), { uid: GUEST, name: 'ab' }));
 await deny('a name with spaces or symbols', () => setDoc(nameDoc(GUEST, 'a b!'), { uid: GUEST, name: 'a b!' }));
 await deny('an upper-case document id (names are stored lower-cased)', () => setDoc(nameDoc(GUEST, 'GUEST'), { uid: GUEST, name: 'GUEST' }));
-await deny('extra fields on a public username document', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: GUEST, name: 'Guesty', bio: 'x'.repeat(5000) }));
-await deny('a stored name that does not match the document id', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: GUEST, name: 'Hosty' }));
-await deny('a username document without its name', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: GUEST }));
-await allow('the stored name may keep its capitals', () => setDoc(nameDoc(GUEST, 'guesty'), { uid: GUEST, name: 'GuEsTy' }));
-await deny('deleting someone else\'s name', () => deleteDoc(nameDoc(GUEST, 'hosty')));
-await allow('releasing your own name', () => deleteDoc(nameDoc(HOST, 'hosty')));
+await deny('extra fields on a public username document', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'Gname', bio: 'x'.repeat(5000) }));
+await deny('a stored name that does not match the document id', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'Namey' }));
+await deny('a username document without its name', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST }));
+await allow('the stored name may keep its capitals', () => setDoc(nameDoc(GUEST, 'gname'), { uid: GUEST, name: 'GnAmE' }));
+await deny('deleting someone else\'s name', () => deleteDoc(nameDoc(GUEST, 'namey')));
+await allow('releasing your own name', () => deleteDoc(nameDoc(HOST, 'namey')));
 
 await env.cleanup();
 console.log(`\n${n - failures}/${n} rules checks passed`);

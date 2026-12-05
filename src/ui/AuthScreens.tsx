@@ -5,7 +5,8 @@ import { auth } from '@/lib/firebase';
 import { GoogleSignInCancelled, GoogleSignInUnavailable, signInWithGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, ArtworkDialog, GameCanvas, HeaderDecor, Label, PixelInput, TextLink } from './primitives';
-import { claimExistingUsername, isUsernameAvailable, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { isUsernameAvailable, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { adoptReservedUsername } from './accountName';
 import { BackCloud, FrontCloud } from './motion';
 import { type Artwork } from './artwork';
 
@@ -25,9 +26,10 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
   const labelColor = (field: string) => invalid.includes(field) ? '#d4040b' : '#fff';
   const acceptUser = (user: User) => {
     setUserSession(user);
-    // Accounts created before names were reserved claim theirs on sign-in, if it's still free.
-    if (!signup) void claimExistingUsername(user.displayName, user.uid);
-    setUserProfile({ ...useGameStore.getState().userProfile, username: user.displayName || username.trim() || user.email?.split('@')[0] || 'PLAYER' });
+    setUserProfile({ ...useGameStore.getState().userProfile, username: user.displayName || username.trim() || 'PLAYER' });
+    // Every account plays under a username it owns: older accounts keep theirs, Google sign-ins (which arrive with the
+    // account's real name) get one made from it. Best effort here; the lobby makes sure again before a match.
+    if (!signup) void adoptReservedUsername(user).catch(() => {});
   };
   const showFailure = (error: unknown) => {
     const code = (error as { code?: string }).code;
@@ -58,7 +60,8 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
         // Check first (no account is created for a taken name), then reserve atomically once signed in.
         if (!(await isUsernameAvailable(name))) throw new UsernameTakenError();
         const result = await createUserWithEmailAndPassword(auth,email.trim(),password);
-        try { await reserveUsername(name, result.user.uid); }
+        // Reserves the name and creates the new account's profile pointing at it, in one transaction.
+        try { await reserveUsername(name, result.user.uid, undefined, { gender: useGameStore.getState().userProfile.gender ?? 'male', winStreak: 0 }); }
         catch (e) { await result.user.delete().catch(() => {}); throw e; }   // someone took it in the meantime
         await updateProfile(result.user,{displayName:name});
         acceptUser(result.user);
