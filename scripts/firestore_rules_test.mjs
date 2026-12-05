@@ -1,5 +1,5 @@
 // Firestore security rules tests (firestore.rules) against the local emulator. No live project is touched.
-// Usage: npx firebase-tools emulators:exec --only firestore "node scripts/firestore_rules_test.mjs"
+// Usage: npm run test:rules (scripts/test-rules.mjs starts the emulator with a JDK 21).
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';

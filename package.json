@@ -55,7 +55,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "test:rules": "npx --yes firebase-tools@15.37.0 emulators:exec --project rps-rules-test --only firestore \"node scripts/firestore_rules_test.mjs\""
+    "test:rules": "node scripts/test-rules.mjs"
   },
   "private": true
 }
