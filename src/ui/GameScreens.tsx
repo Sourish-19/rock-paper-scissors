@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { onSnapshot, updateDoc } from 'firebase/firestore';
@@ -27,10 +27,20 @@ const hand = (move:Choice,opponent:boolean):Artwork => {
   return opponent?'game_screen/HOLD STATE REDHANDS BLOCK.png':'game_screen/HOLD STATE BLUE HANDS BLOCK.png';
 };
 
-export function Arena({ mine, opponent, phase, countdown, history, maxRounds, name, opponentName, onMove, onPause, result, waitingText = 'WAITING FOR FRIEND...' }: {
+export function Arena({ mine, opponent, phase, countdown, history, maxRounds, name, opponentName, onMove, onPause, result, waitingText = 'WAITING FOR FRIEND...', pickBy }: {
   mine:Choice;opponent:Choice;phase:Phase;countdown:number;history:RoundMark[];maxRounds:number;name:string;opponentName:string;
   onMove:(move:Move)=>void;onPause:()=>void;result?:RoundMark;waitingText?:string;
+  /** Online: when (ms, server time) this round is lost for not picking (30 s after the opponent's commit). */
+  pickBy?:number;
 }) {
+  // The last 10 s before the commit timeout show a countdown above the move buttons.
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    if(pickBy===undefined)return;
+    const tick=setInterval(()=>setNow(Date.now()),250);
+    return()=>clearInterval(tick);
+  },[pickBy]);
+  const pickSeconds=pickBy===undefined?null:Math.max(0,Math.ceil((pickBy-now)/1000));
   const reveal=phase==='reveal'||phase==='feedback';
   const waitingDots=useDots(waitingText);
   // Sounds follow the round's phases (shared by solo and online): a beep on each of 1, 2, 3, the whoosh on the
@@ -103,6 +113,7 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
     {phase==='selecting'&&<Enter from="fade" duration={200}><Bob amplitude={4} period={1000} rise><Label x={29.5} y={countY} w={353} h={60} size={40} outline={3}>SHOOT</Label></Bob></Enter>}
     {/* The designs place the countdown digits 12px left of where SHOOT sits. */}
     {phase==='counting'&&<Enter key={countdown} from="scale"><Label x={countdown<4?17.5:29.5} y={countY} w={353} h={60} size={40} color="#ffda00" outline={3}>{countdown<4?String(countdown):'SHOOT'}</Label></Enter>}
+    {phase==='selecting'&&pickSeconds!==null&&pickSeconds<=10&&<Label x={20} y={690} w={353} size={12} color="#ffda00" outline={2}>{`PICK IN ${pickSeconds}`}</Label>}
     {phase==='waiting'&&<Enter from="fade"><Label x={25} y={414} w={343} size={12} color="#ffda00">{waitingDots}</Label></Enter>}
     {phase==='feedback'&&<>
       <Dimmer/>
@@ -250,26 +261,40 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
     const timer=setInterval(reveal,2000);
     return()=>clearInterval(timer);
   },[bothCommitted,myRevealed,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  // Claims (forfeit, commit timeout) are skipped while the match is suspended, but their timers keep running: they
+  // depend only on the booleans that start them, so neither room updates (a heartbeat every few seconds) nor a brief
+  // disconnect can push the claim back forever.
+  const suspendedRef=useRef(suspended);
+  useEffect(()=>{suspendedRef.current=suspended;},[suspended]);
   // The opponent saw this reveal but will not reveal theirs: after 20 s (server time) the round is ours.
   useEffect(()=>{
-    if(!myRevealed||theirRevealed||!choices?.[`${other}Commit`]||suspended)return;
-    const claim=()=>{void claimForfeit(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
-    const first=setTimeout(claim,21000),again=setInterval(claim,5000);
-    return()=>{clearTimeout(first);clearInterval(again);};
-  },[myRevealed,theirRevealed,choices,other,suspended,room.roomId,myUid,matchId,room.currentRound]);
+    if(!myRevealed||theirRevealed||!theirCommitted)return;
+    const claim=()=>{if(!suspendedRef.current)void claimForfeit(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    let again:ReturnType<typeof setInterval>|undefined;
+    const first=setTimeout(()=>{claim();again=setInterval(claim,5000);},21000);
+    return()=>{clearTimeout(first);if(again)clearInterval(again);};
+  },[myRevealed,theirRevealed,theirCommitted,room.roomId,myUid,matchId,room.currentRound]);
   // The opponent is still here but never picks: 30 s after our commit (server time) the round is ours.
   useEffect(()=>{
-    if(!myCommitted||theirCommitted||suspended)return;
-    const claim=()=>{void claimCommitTimeout(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    if(!myCommitted||theirCommitted)return;
+    const claim=()=>{if(!suspendedRef.current)void claimCommitTimeout(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
     let again:ReturnType<typeof setInterval>|undefined;
     const first=setTimeout(()=>{claim();again=setInterval(claim,5000);},31000);
     return()=>{clearTimeout(first);if(again)clearInterval(again);};
-  },[myCommitted,theirCommitted,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  },[myCommitted,theirCommitted,room.roomId,myUid,matchId,room.currentRound]);
+  // The opponent has picked and we haven't: the round is lost 30 s after their (server-stamped) commit.
+  const theirCommittedAt=choices?.[`${other}CommittedAt`];
+  const pickBy=theirCommitted&&!myCommitted&&theirCommittedAt?theirCommittedAt.toMillis()+30000:undefined;
   useEffect(()=>{
     if(!both||room.status!=='playing'||suspended)return;
     // Either connected player can settle; the transaction makes duplicate calls harmless.
-    const timers=[setTimeout(()=>setPhase('counting'),0),setTimeout(()=>setCountdown(2),600),setTimeout(()=>setCountdown(3),1200),setTimeout(()=>setCountdown(4),1800),setTimeout(()=>setPhase('reveal'),2700),setTimeout(()=>setPhase('feedback'),3350),setTimeout(()=>{void settleOnlineRound(room.roomId,room.currentRound).catch(onError);},4850)];
-    return()=>timers.forEach(clearTimeout);
+    const timers=[setTimeout(()=>setPhase('counting'),0),setTimeout(()=>setCountdown(2),600),setTimeout(()=>setCountdown(3),1200),setTimeout(()=>setCountdown(4),1800),setTimeout(()=>setPhase('reveal'),2700),setTimeout(()=>setPhase('feedback'),3350)];
+    // Settle after the feedback, retrying every 3 s until the result lands (a failed settle used to leave the round on
+    // the feedback overlay). Settling twice is harmless; the next round remounts this component and stops it.
+    const settle=()=>{void settleOnlineRound(room.roomId,room.currentRound).catch(onError);};
+    let retry:ReturnType<typeof setInterval>|undefined;
+    timers.push(setTimeout(()=>{settle();retry=setInterval(settle,3000);},4850));
+    return()=>{timers.forEach(clearTimeout);if(retry)clearInterval(retry);};
   },[both,isHost,room.currentRound,room.roomId,room.status,onError,suspended]);
   const makeMove=async(move:Move)=>{
     if(phase!=='selecting'||suspended||myMove||myCommitted)return;
@@ -279,7 +304,7 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
   };
   const history=Object.keys(room.roundWinners).sort((a,b)=>Number(a)-Number(b)).map(k=>room.roundWinners[k]==='draw'?'draw':room.roundWinners[k]===(isHost?'creator':'joiner')?'win':'lose') as RoundMark[];
   const me=isHost?room.creator:room.joiner,opponent=isHost?room.joiner:room.creator;
-  return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} onMove={makeMove} onPause={onPause}/>;
+  return <Arena mine={myMove} opponent={theirMove} phase={phase==='selecting'&&(myMove||myCommitted)?'waiting':phase} countdown={countdown} history={history} maxRounds={room.maxRounds} name={me?.username??'YOU'} opponentName={opponent?.username??'FRIEND'} result={result} pickBy={pickBy} onMove={makeMove} onPause={onPause}/>;
 }
 
 /** Matches already credited as a win because the friend quit (a snapshot can arrive more than once). */
