@@ -124,6 +124,23 @@ await seed('100021', playingRoom('100021', { roundChoices: { '1': { creatorCommi
 await deny('the staller claiming the forfeit', () => updateDoc(room(GUEST, '100021'), { 'roundWinners.1': 'joiner', 'creator.score': 0, 'joiner.score': 1, status: 'playing', currentRound: 2 }));
 await allow('the revealed player wins the round when the other stalls 20 s', () => updateDoc(room(HOST, '100021'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
 
+// ---------------------------------------------------------------- stalling: never committing (commit timeout after 30 s)
+const c1 = secret();
+await seed('100022', playingRoom('100022'));
+await allow('a commit stamped with the server time', () => updateDoc(room(HOST, '100022'), { 'roundChoices.1.creatorCommit': commitOf('rock', c1), 'roundChoices.1.creatorCommittedAt': serverTimestamp() }));
+await deny('a commit with a phone-made (back-dated) time', () => updateDoc(room(GUEST, '100022'), { 'roundChoices.1.joinerCommit': commitOf('rock', secret()), 'roundChoices.1.joinerCommittedAt': ago(60) }));
+await deny('stamping a time without committing', () => updateDoc(room(GUEST, '100022'), { 'roundChoices.1.joinerCommittedAt': serverTimestamp() }));
+await deny('claiming the timeout straight after committing', () => updateDoc(room(HOST, '100022'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await seed('100023', playingRoom('100023', { roundChoices: { '1': { creatorCommit: commitOf('rock', c1), creatorCommittedAt: ago(31) } } }));
+await deny('the staller claiming the commit timeout', () => updateDoc(room(GUEST, '100023'), { 'roundWinners.1': 'joiner', 'creator.score': 0, 'joiner.score': 1, status: 'playing', currentRound: 2 }));
+await deny('claiming the timeout for more than one point', () => updateDoc(room(HOST, '100023'), { 'roundWinners.1': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'finished', currentRound: 1 }));
+await allow('the committed player wins the round when the other never commits for 30 s', () => updateDoc(room(HOST, '100023'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await seed('100024', playingRoom('100024', { roundChoices: { '1': { creatorCommit: commitOf('rock', c1), creatorCommittedAt: ago(31), joinerCommit: commitOf('paper', secret()) } } }));
+await deny('a commit timeout once the other player has committed too', () => updateDoc(room(HOST, '100024'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await seed('100025', playingRoom('100025', { roundChoices: { '1': { creatorCommit: commitOf('rock', c1) } } }));
+await deny('a commit timeout without a server-stamped commit (older builds)', () => updateDoc(room(HOST, '100025'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
+await allow('a hash-only commit still works (installed builds)', () => updateDoc(room(GUEST, '100025'), { 'roundChoices.1.joinerCommit': commitOf('paper', secret()) }));
+
 // ---------------------------------------------------------------- heartbeat and disconnects
 await seed('100030', playingRoom('100030', { presence: { [GUEST]: { seenAt: ago(2), active: true } } }));
 await allow('a heartbeat updating your own presence', () => updateDoc(room(HOST, '100030'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true } }));

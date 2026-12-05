@@ -41,12 +41,16 @@ service cloud.firestore {
           && newRound().diff(oldRound()).affectedKeys().hasOnly(keys);
       }
 
+      // The commit may carry the server time it was made (`<seat>CommittedAt`), which starts the commit timeout
+      // below. Optional, so builds that only write the hash keep working (they just cannot claim the timeout).
       function commitMove() {
         let seat = mySeat();
+        let r = newRound();
         return isPlayer() && playing() && noDisconnect() && unsettled()
-          && onlyThisRound([seat + 'Commit'])
+          && onlyThisRound([seat + 'Commit', seat + 'CommittedAt'])
           && !((seat + 'Commit') in oldRound())
-          && newRound()[seat + 'Commit'] is string && newRound()[seat + 'Commit'].matches('^[0-9a-f]{64}$');
+          && r[seat + 'Commit'] is string && r[seat + 'Commit'].matches('^[0-9a-f]{64}$')
+          && (!((seat + 'CommittedAt') in r) || r[seat + 'CommittedAt'] == request.time);
       }
 
       function revealMove() {
@@ -93,6 +97,17 @@ service cloud.firestore {
         return isPlayer() && playing() && unsettled()
           && ((seat + 'Choice') in o) && ((other + 'Commit') in o) && !((other + 'Choice') in o)
           && request.time > o[seat + 'RevealedAt'] + duration.value(20, 's')
+          && settledAs(seat);
+      }
+      // A player who stays connected but never picks a move loses the round 30 seconds after the other committed.
+      // (A player who goes silent is handled by the disconnect window instead, which credits nobody.)
+      function commitTimeout() {
+        let o = oldRound();
+        let seat = mySeat();
+        let other = otherSeat();
+        return isPlayer() && playing() && noDisconnect() && unsettled()
+          && ((seat + 'CommittedAt') in o) && !((other + 'Commit') in o)
+          && request.time > o[seat + 'CommittedAt'] + duration.value(30, 's')
           && settledAs(seat);
       }
 
@@ -237,7 +252,7 @@ service cloud.firestore {
         let c = changed();
         return c.hasAny(['matchId']) ? acceptRematch()
           : c.hasOnly(['roundChoices']) ? (commitMove() || revealMove())
-          : c.hasAny(['roundWinners']) ? (settleRound() || forfeitRound())
+          : c.hasAny(['roundWinners']) ? (settleRound() || forfeitRound() || commitTimeout())
           : c.hasAny(['exits']) ? (c.hasOnly(['exits']) ? exitFinished() : quitMatch())
           : c.hasOnly(['rematch']) ? (requestRematch() || denyRematch())
           : c.hasAny(['presence', 'disconnect', 'startedAt', 'endedReason']) ? heartbeat()

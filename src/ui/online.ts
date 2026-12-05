@@ -10,8 +10,11 @@ export type Seat = 'creator' | 'joiner';
 export type Room = {
   roomId: string; status: 'waiting' | 'ready' | 'playing' | 'finished'; maxRounds: number;
   currentRound: number; creator: Player; joiner: Player | null; createdAt: number; matchId?: number;
-  /** Per round: each player's commitment sha256("<move>:<salt>"), then (after both commit) the move and salt. */
-  roundChoices: Record<string, Partial<Record<`${Seat}Commit` | `${Seat}Salt`, string> & Record<`${Seat}Choice`, Move> & Record<`${Seat}RevealedAt`, ServerTime>>>;
+  /**
+   * Per round: each player's commitment sha256("<move>:<salt>") with its server time, then (after both commit) the
+   * move and salt.
+   */
+  roundChoices: Record<string, Partial<Record<`${Seat}Commit` | `${Seat}Salt`, string> & Record<`${Seat}Choice`, Move> & Record<`${Seat}RevealedAt` | `${Seat}CommittedAt`, ServerTime>>>;
   roundWinners: Record<string, 'creator' | 'joiner' | 'draw'>;
   exits: { creatorExited: boolean; joinerExited: boolean };
   rematch?: { requestedBy: string; deniedBy?: string } | null;
@@ -118,7 +121,8 @@ export async function submitOnlineMove(code:string,uid:string,matchId:number,rou
     const room=snapshot.data() as Room;
     const seat=seatOf(room,uid);
     if(!seat||room.status!=='playing'||room.disconnect||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundChoices[round]?.[`${seat}Commit`])return false;
-    transaction.update(ref,{[`roundChoices.${round}.${seat}Commit`]:commit});
+    // The server time of the commit starts the opponent's 30 s commit timeout (see claimCommitTimeout).
+    transaction.update(ref,{[`roundChoices.${round}.${seat}Commit`]:commit,[`roundChoices.${round}.${seat}CommittedAt`]:serverTimestamp()});
     return true;
   },{maxAttempts:2});
 }
@@ -141,6 +145,23 @@ export async function revealOnlineMove(code:string,uid:string,matchId:number,rou
 }
 
 /** The opponent saw this player's reveal and has not revealed theirs for 20 s: this player takes the round. */
+/**
+ * The opponent stayed connected but never picked a move: 30 s (server time, enforced by the rules) after this
+ * phone's commit, the round is ours. Harmless to call early or twice: the rules and the checks below refuse it.
+ */
+export async function claimCommitTimeout(code:string,uid:string,matchId:number,round:number) {
+  await runTransaction(db,async transaction=>{
+    const ref=roomRef(code),snapshot=await transaction.get(ref);
+    if(!snapshot.exists())return;
+    const room=snapshot.data() as Room;
+    const seat=seatOf(room,uid),other:Seat=seat==='creator'?'joiner':'creator',r=room.roundChoices[round];
+    if(!seat||!room.joiner||room.status!=='playing'||room.disconnect||(room.matchId??0)!==matchId||room.currentRound!==round||room.roundWinners[round]||!r?.[`${seat}CommittedAt`]||r[`${other}Commit`])return;
+    const creatorScore=room.creator.score+(seat==='creator'?1:0),joinerScore=room.joiner.score+(seat==='joiner'?1:0);
+    const target=Math.ceil(room.maxRounds/2),finished=creatorScore>=target||joinerScore>=target;
+    transaction.update(ref,{[`roundWinners.${round}`]:seat,'creator.score':creatorScore,'joiner.score':joinerScore,status:finished?'finished':'playing',currentRound:finished?round:round+1});
+  });
+}
+
 export async function claimForfeit(code:string,uid:string,matchId:number,round:number) {
   await runTransaction(db,async transaction=>{
     const ref=roomRef(code),snapshot=await transaction.get(ref);

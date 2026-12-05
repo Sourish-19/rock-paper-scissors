@@ -10,7 +10,7 @@ import { PopIn, useDots } from './motion';
 import { useAndroidBack } from './useAndroidBack';
 import { ConnectionScreen } from './ConnectionScreen';
 import { useRoomConnection } from './useRoomConnection';
-import { claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
+import { claimCommitTimeout, claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
 import { loadMoveSecret } from './moveSecret';
 import { playResultSounds, playSfx } from '@/lib/sfx';
 
@@ -251,6 +251,14 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
     const first=setTimeout(claim,21000),again=setInterval(claim,5000);
     return()=>{clearTimeout(first);clearInterval(again);};
   },[myRevealed,theirRevealed,choices,other,suspended,room.roomId,myUid,matchId,room.currentRound]);
+  // The opponent is still here but never picks: 30 s after our commit (server time) the round is ours.
+  useEffect(()=>{
+    if(!myCommitted||theirCommitted||suspended)return;
+    const claim=()=>{void claimCommitTimeout(room.roomId,myUid,matchId,room.currentRound).catch(()=>{});};
+    let again:ReturnType<typeof setInterval>|undefined;
+    const first=setTimeout(()=>{claim();again=setInterval(claim,5000);},31000);
+    return()=>{clearTimeout(first);if(again)clearInterval(again);};
+  },[myCommitted,theirCommitted,suspended,room.roomId,myUid,matchId,room.currentRound]);
   useEffect(()=>{
     if(!both||room.status!=='playing'||suspended)return;
     // Either connected player can settle; the transaction makes duplicate calls harmless.
