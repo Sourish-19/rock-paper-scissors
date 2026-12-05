@@ -31,7 +31,19 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
+.env.*
 .env*.local
+
+# Signing keys, credentials and build outputs: never commit these
+# (google-services.json is the public Firebase client config and stays tracked on purpose)
+*.keystore
+*.apk
+*.aab
+*.ipa
+credentials.json
+*service-account*.json
+*firebase-adminsdk*.json
 
 # typescript
 *.tsbuildinfo
