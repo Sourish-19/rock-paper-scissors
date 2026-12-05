@@ -8,7 +8,8 @@ import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANVAS, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
 import { deleteSavedProfile } from '@/lib/profileSync';
-import { leaveRoomForGood } from './online';
+import { leaveRoomForGood, limitsRef } from './online';
+import { deleteDoc } from 'firebase/firestore';
 import { forgetRooms, roomsOf } from './recentRooms';
 import { forgetAllMoveSecrets } from './moveSecret';
 import { releaseUsername, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
@@ -355,6 +356,8 @@ export function DeleteAccountScreen() {
       // Rooms this account made or joined on this phone: delete or leave them, so no uid or name is left behind.
       for (const code of await roomsOf(current.uid)) await leaveRoomForGood(code, current.uid).catch(() => {});
       await forgetRooms(current.uid);
+      // The room-create cooldown stamp (the rules let it go once the 10 s cooldown has passed).
+      await deleteDoc(limitsRef(current.uid)).catch(() => {});
       await releaseUsername(name, current.uid).catch(() => {});
       await deleteSavedProfile(current.uid).catch(() => {});
       await deleteUser(current);

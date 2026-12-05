@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Clipboard, Pressable, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { onAuthStateChanged } from 'firebase/auth';
-import { onSnapshot, runTransaction } from 'firebase/firestore';
+import { onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '@/lib/firebase';
 import { STREAK_MAX, useGameStore } from '@/store/gameStore';
 import { syncedStreak } from '@/lib/profileSync';
@@ -10,13 +10,16 @@ import { Art, ArtButton, BackButton, Bob, box, Dimmer, GameCanvas, HeaderDecor, 
 import { BackCloud, FrontCloud, useDots } from './motion';
 import { ShareSheet } from './ShareSheet';
 import * as Crypto from 'expo-crypto';
-import { roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
+import { limitsRef, ROOM_COOLDOWN_MS, roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
 import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from './roomCode';
 import { rememberRoom } from './recentRooms';
 import { adoptReservedUsername } from './accountName';
 import { useAndroidBack } from './useAndroidBack';
 import { captureScreen } from './capture';
 import { playSfx } from '@/lib/sfx';
+
+/** When this phone last created a room (the rules' 10 s cooldown is waited out instead of refused). */
+let lastRoomCreatedAt = 0;
 
 export default function OnlineLobbyScreen() {
   const router = useRouter();
@@ -64,13 +67,25 @@ export default function OnlineLobbyScreen() {
     setBusy('creating');setMessage('');
     try{
       const player=await roomPlayer();
-      // Codes come from a CSPRNG; a code already in use (or refused: someone else's seated or expired room) is retried.
-      const created=await claimFreshCode(()=>roomCodeFrom(Crypto.getRandomBytes),candidate=>runTransaction(db,async t=>{
+      // The rules allow one new room per account every 10 s: wait out whatever is left rather than be refused.
+      const wait=lastRoomCreatedAt+ROOM_COOLDOWN_MS+500-Date.now();
+      if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
+      // Each new room stamps limits/{uid}.lastRoomAt in the same transaction (the cooldown). Rules published before the
+      // cooldown refuse that stamp, so on a refusal the room is tried once more without it.
+      const attempt=(candidate:string,stamp:boolean)=>runTransaction(db,async t=>{
         const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
         const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:roomExpiry()};
-        t.set(ref,data);return true;
-      }));
+        t.set(ref,data);
+        if(stamp)t.set(limitsRef(player.uid),{lastRoomAt:serverTimestamp()});
+        return true;
+      });
+      // Codes come from a CSPRNG; a code already in use (or refused: someone else's seated or expired room) is retried.
+      const created=await claimFreshCode(()=>roomCodeFrom(Crypto.getRandomBytes),async candidate=>{
+        try{return await attempt(candidate,true);}
+        catch(e){if((e as {code?:string}).code!=='permission-denied')throw e;return attempt(candidate,false);}
+      });
       if(!created)throw new Error('Room codes busy');
+      lastRoomCreatedAt=Date.now();
       setCode(created);setMode('create');playSfx('success');void rememberRoom(uid,created);
     }catch{router.push({pathname:'/oops',params:{returnTo:'/online-lobby'}});}finally{setBusy(null);}
   };

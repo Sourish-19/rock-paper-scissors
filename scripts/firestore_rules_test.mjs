@@ -40,6 +40,17 @@ async function seed(code, data) {
   await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'rooms', code), data));
 }
 const room = (uid, code) => doc(db(uid), 'rooms', code);
+// Room creation, as the lobby does it: the room plus this account's limits/{uid}.lastRoomAt (the 10 s cooldown), in
+// one write. Starts from an expired cooldown unless { fresh: false }, so other tests only check their own condition.
+const limitsOf = uid => doc(db(uid), 'limits', uid);
+const freshCooldown = uid => env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'limits', uid), { lastRoomAt: ago(60) }));
+const make = async (uid, code, data, { fresh = true, stamp = true } = {}) => {
+  if (fresh) await freshCooldown(uid);
+  const b = writeBatch(db(uid));
+  b.set(room(uid, code), data);
+  if (stamp) b.set(limitsOf(uid), { lastRoomAt: serverTimestamp() });
+  return b.commit();
+};
 const read = async code => {
   let data;
   await env.withSecurityRulesDisabled(async ctx => { data = (await getDoc(doc(ctx.firestore(), 'rooms', code))).data(); });
@@ -55,25 +66,25 @@ const seedProfile = (uid, data) => env.withSecurityRulesDisabled(ctx => setDoc(d
 await seedProfile(HOST, { username: 'HOSTY', winStreak: 5 }); await seedProfile(GUEST, { username: 'GUESTY', winStreak: 5 }); await seedProfile(OUTSIDER, { username: 'OUTSY', winStreak: 5 });
 
 // ---------------------------------------------------------------- create, read
-await allow('host creates a valid room', () => setDoc(room(HOST, '100001'), newRoom('100001')));
-await deny('creating a room in someone else\'s name', () => setDoc(room(OUTSIDER, '100002'), newRoom('100002')));
-await deny('creating a room with a guest already seated', () => setDoc(room(HOST, '100003'), newRoom('100003', { joiner: player(GUEST, 'G') })));
-await deny('creating a best-of-7 room', () => setDoc(room(HOST, '100004'), newRoom('100004', { maxRounds: 7 })));
-await deny('an expiry far in the future (dodging clean-up)', () => setDoc(room(HOST, '100005'), newRoom('100005', { expireAt: later(24 * 5) })));
-await deny('starting with a head-start score', () => setDoc(room(HOST, '100006'), newRoom('100006', { creator: { ...player(HOST, 'H'), score: 2 } })));
-await deny('a creation time that is not a number', () => setDoc(room(HOST, '100007'), newRoom('100007', { createdAt: 'x'.repeat(5000) })));
-await deny('extra fields on a new room', () => setDoc(room(HOST, '100008'), newRoom('100008', { note: 'hello' })));
-await deny('a room under a forged name nobody reserved (display name set by hand)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'IM_THE_ADMIN') })));
-await deny('a room under someone else\'s reserved name (impersonation)', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'GUESTY') })));
-await allow('the reserved name in any letter case', () => setDoc(room(HOST, '100009'), newRoom('100009', { creator: player(HOST, 'HoStY') })));
+await allow('host creates a valid room', () => make(HOST, '100001', newRoom('100001')));
+await deny('creating a room in someone else\'s name', () => make(OUTSIDER, '100002', newRoom('100002')));
+await deny('creating a room with a guest already seated', () => make(HOST, '100003', newRoom('100003', { joiner: player(GUEST, 'G') })));
+await deny('creating a best-of-7 room', () => make(HOST, '100004', newRoom('100004', { maxRounds: 7 })));
+await deny('an expiry far in the future (dodging clean-up)', () => make(HOST, '100005', newRoom('100005', { expireAt: later(24 * 5) })));
+await deny('starting with a head-start score', () => make(HOST, '100006', newRoom('100006', { creator: { ...player(HOST, 'H'), score: 2 } })));
+await deny('a creation time that is not a number', () => make(HOST, '100007', newRoom('100007', { createdAt: 'x'.repeat(5000) })));
+await deny('extra fields on a new room', () => make(HOST, '100008', newRoom('100008', { note: 'hello' })));
+await deny('a room under a forged name nobody reserved (display name set by hand)', () => make(HOST, '100009', newRoom('100009', { creator: player(HOST, 'IM_THE_ADMIN') })));
+await deny('a room under someone else\'s reserved name (impersonation)', () => make(HOST, '100009', newRoom('100009', { creator: player(HOST, 'GUESTY') })));
+await allow('the reserved name in any letter case', () => make(HOST, '100009', newRoom('100009', { creator: player(HOST, 'HoStY') })));
 // Crowns: at most the saved streak (5 for the standard players) + 1, and never above 999.
-await deny('room crowns beyond the saved streak + 1 (a faked streak)', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 7 } })));
-await deny('room crowns above the 999 cap', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 100000 } })));
-await allow('room crowns one ahead of the saved streak (the profile catching up)', () => setDoc(room(HOST, '100013'), newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 6 } })));
+await deny('room crowns beyond the saved streak + 1 (a faked streak)', () => make(HOST, '100013', newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 7 } })));
+await deny('room crowns above the 999 cap', () => make(HOST, '100013', newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 100000 } })));
+await allow('room crowns one ahead of the saved streak (the profile catching up)', () => make(HOST, '100013', newRoom('100013', { creator: { ...player(HOST, 'HOSTY'), crowns: 6 } })));
 await reserveName('noprofile-uid', 'NOPRO');
-await deny('a room from an account with no saved profile', () => setDoc(doc(db('noprofile-uid'), 'rooms', '100014'), newRoom('100014', { creator: player('noprofile-uid', 'NOPRO') })));
+await deny('a room from an account with no saved profile', () => make('noprofile-uid', '100014', newRoom('100014', { creator: player('noprofile-uid', 'NOPRO') })));
 await reserveName(GUEST, 'GUESTLONG7');   // reserved back when names could be up to 12 characters
-await allow('an older reserved name of up to 12 characters still counts', () => setDoc(room(GUEST, '100012'), newRoom('100012', { creator: player(GUEST, 'GUESTLONG7') })));
+await allow('an older reserved name of up to 12 characters still counts', () => make(GUEST, '100012', newRoom('100012', { creator: player(GUEST, 'GUESTLONG7') })));
 await allow('anyone signed in reads a waiting room by its code (to join it)', () => getDoc(room(OUTSIDER, '100001')));
 await allow('anyone signed in learning that a code is free', () => getDoc(room(OUTSIDER, '199999')));
 await deny('listing every room', () => getDocs(collection(db(OUTSIDER), 'rooms')));
@@ -212,7 +223,7 @@ await deny('an outsider reading an expired waiting room', () => getDoc(room(OUTS
 await deny('joining an expired room', () => updateDoc(room(GUEST, '100070'), { joiner: player(GUEST, 'GUESTY'), status: 'ready' }));
 await allow('the host still reading their expired room', () => getDoc(room(HOST, '100070')));
 await deny('an outsider deleting an expired room', () => deleteDoc(room(OUTSIDER, '100070')));
-await deny('re-creating a room over an expired one (codes must be retried instead)', () => setDoc(room(OUTSIDER, '100070'), { ...newRoom('100070'), creator: player(OUTSIDER, 'O') }));
+await deny('re-creating a room over an expired one (codes must be retried instead)', () => make(OUTSIDER, '100070', { ...newRoom('100070'), creator: player(OUTSIDER, 'O') }));
 await seed('100071', playingRoom('100071', { expireAt: ago(60) }));
 await deny('playing on in an expired match', () => updateDoc(room(HOST, '100071'), { 'roundChoices.1.creatorCommit': commitOf('rock', secret()) }));
 await deny('a heartbeat in an expired match', () => updateDoc(room(HOST, '100071'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true } }));
@@ -236,6 +247,7 @@ await test('room creation retries past a live room, a seated room and an expired
   await seed('300001', newRoom('300001'));                                                  // live, waiting: readable, exists
   await seed('300002', playingRoom('300002'));                                              // seated: read refused
   await seed('300003', newRoom('300003', { expireAt: ago(3600) }));                         // expired, never deleted: read refused
+  await freshCooldown(OUTSIDER);
   const codes = ['300001', '300002', '300003', '300004'];
   const tried = [];
   const me = db(OUTSIDER);
@@ -246,6 +258,7 @@ await test('room creation retries past a live room, a seated room and an expired
       const ref = doc(me, 'rooms', candidate);
       if ((await t.get(ref)).exists()) return false;
       t.set(ref, { ...newRoom(candidate), creator: player(OUTSIDER, 'OUTSY') });
+      t.set(doc(me, 'limits', OUTSIDER), { lastRoomAt: serverTimestamp() });
       return true;
     });
   });
@@ -257,6 +270,23 @@ await test('room creation gives up (null) when every code it tries is taken', as
   const created = await claimFreshCode(() => '300002', candidate => runTransaction(me, async t => (await t.get(doc(me, 'rooms', candidate))).exists() ? false : true), 3);
   if (created !== null) throw new Error('expected null, got ' + created);
 });
+
+// ---------------------------------------------------------------- room-create cooldown (10 s, limits/{uid})
+const COOL = 'cool-uid';
+await reserveName(COOL, 'COOLY'); await seedProfile(COOL, { username: 'COOLY', winStreak: 0 });
+const coolRoom = code => ({ ...newRoom(code), creator: { ...player(COOL, 'COOLY'), crowns: 0 } });
+await deny('creating a room without stamping the cooldown', () => make(COOL, '400001', coolRoom('400001'), { fresh: false, stamp: false }));
+await allow('the first room (no cooldown yet)', () => make(COOL, '400001', coolRoom('400001'), { fresh: false }));
+await deny('a second room straight away (within 10 s)', () => make(COOL, '400002', coolRoom('400002'), { fresh: false }));
+await deny('a back-dated cooldown stamp', () => setDoc(limitsOf(COOL), { lastRoomAt: ago(60) }));
+await deny('deleting the cooldown to skip it', () => deleteDoc(limitsOf(COOL)));
+await deny('extra fields on the cooldown document', () => setDoc(limitsOf(COOL), { lastRoomAt: serverTimestamp(), rooms: 0 }));
+await deny("reading someone else's cooldown", () => getDoc(doc(db(GUEST), 'limits', COOL)));
+await deny("writing someone else's cooldown", () => setDoc(doc(db(GUEST), 'limits', COOL), { lastRoomAt: serverTimestamp() }));
+await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'limits', COOL), { lastRoomAt: ago(11) }));
+await allow('another room once 10 s have passed', () => make(COOL, '400002', coolRoom('400002'), { fresh: false }));
+await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'limits', COOL), { lastRoomAt: ago(11) }));
+await allow('deleting your cooldown once it has passed (account deletion)', () => deleteDoc(limitsOf(COOL)));
 
 // ---------------------------------------------------------------- leaving and deleting
 await seed('100060', finished('100060'));

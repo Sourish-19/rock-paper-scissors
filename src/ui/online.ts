@@ -33,6 +33,9 @@ export const ROOM_LIFETIME_MS = 24 * 60 * 60 * 1000;
 export const roomExpiry = () => Timestamp.fromMillis(Date.now() + ROOM_LIFETIME_MS);
 export const winner = (a: Move, b: Move) => a === b ? 'draw' : (a === 'rock' && b === 'scissors') || (a === 'paper' && b === 'rock') || (a === 'scissors' && b === 'paper') ? 'creator' : 'joiner';
 export const roomRef = (code: string): DocumentReference => doc(db,'rooms',code);
+/** When this account last created a room (firestore.rules: a new room stamps it, at most one every 10 s). */
+export const limitsRef = (uid: string): DocumentReference => doc(db,'limits',uid);
+export const ROOM_COOLDOWN_MS = 10_000;
 
 export async function settleOnlineRound(code: string, round: number) {
   await runTransaction(db, async transaction => {
