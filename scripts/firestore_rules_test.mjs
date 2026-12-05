@@ -190,6 +190,13 @@ await seed('100032', playingRoom('100032', { presence: { [GUEST]: { seenAt: ago(
 await deny('the disconnected player ending the match themselves', () => updateDoc(room(GUEST, '100032'), { [`presence.${GUEST}`]: { seenAt: serverTimestamp(), active: false }, status: 'finished', endedReason: 'disconnect' }));
 await allow('ending the match after 30 s without a return', () => updateDoc(room(HOST, '100032'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, status: 'finished', endedReason: 'disconnect' }));
 
+// A player back a few seconds after the 30 s window, before anyone ended the match, may still clear it (the client
+// now agrees), and once they are back the match can no longer be ended as a disconnect.
+await seed('100033', playingRoom('100033', { presence: { [GUEST]: { seenAt: ago(50), active: true } }, disconnect: { uid: GUEST, since: ago(40) } }));
+await allow('a late return (after the 30 s window) clears the disconnect', () => updateDoc(room(GUEST, '100033'), { [`presence.${GUEST}`]: { seenAt: serverTimestamp(), active: true }, disconnect: null }));
+await seed('100034', playingRoom('100034', { presence: { [GUEST]: { seenAt: ago(1), active: true } }, disconnect: { uid: GUEST, since: ago(40) } }));
+await deny('ending the match as a disconnect once the player is back', () => updateDoc(room(HOST, '100034'), { [`presence.${HOST}`]: { seenAt: serverTimestamp(), active: true }, status: 'finished', endedReason: 'disconnect' }));
+
 // ---------------------------------------------------------------- quitting
 await seed('100040', playingRoom('100040'));
 await deny('quitting on the opponent\'s behalf', () => updateDoc(room(HOST, '100040'), { 'exits.joinerExited': true, status: 'finished', endedReason: 'left' }));

@@ -12,7 +12,7 @@ export function useRoomConnection(code:string|undefined,uid:string|undefined,roo
   useEffect(()=>{
     if(!enabled||!code||!uid)return;
     let disposed=false,inFlight=false;
-    let active=AppState.currentState==='active'||Platform.OS==='web';
+    let active=AppState.currentState!=='background'||Platform.OS==='web';
     let lastAck=performance.now(),lastRequest=-Infinity;
     let serverTime=0,serverObserved=performance.now();
     let forcedOffline=false;
@@ -41,9 +41,12 @@ export function useRoomConnection(code:string|undefined,uid:string|undefined,roo
       setConnection({reconnecting:forcedOffline||!active||now-lastAck>=STALE_MS,seconds});
     },500);
     const subscription=AppState.addEventListener('change',state=>{
-      active=state==='active';
-      // Re-enter through the reconnecting screen until a server acknowledgement arrives.
-      if(active)forcedOffline=true;
+      // Only the background counts as away. iOS's brief 'inactive' (Control Center, the notification shade, a call
+      // banner, Face ID) must not start a disconnect for the opponent.
+      const wasAway=!active;
+      active=state!=='background';
+      // Back from the background: re-enter through the reconnecting screen until a server acknowledgement arrives.
+      if(active&&wasAway)forcedOffline=true;
       void beat();
     });
     const offline=()=>{forcedOffline=true;};

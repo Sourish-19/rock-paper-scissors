@@ -21,7 +21,10 @@ export function connectionDecision(room:ConnectionRoom,uid:string):'none'|'start
     if(since===undefined)return 'none';
     const missing=room.presence?.[room.disconnect.uid];
     const returned=missing?.seenAt?.toMillis()??0;
-    if(missing?.active&&returned>since&&returned<=since+RECONNECT_MS)return 'clear';
+    // Back at any time before the match is ended counts, exactly as firestore.rules decides (returnedSince has no
+    // upper bound, and a match can't be ended once the player is back): otherwise a return a few seconds after the
+    // 30 s window left a room that neither player could clear or end.
+    if(missing?.active&&returned>since)return 'clear';
     return now>=since+RECONNECT_MS?'end':'none';
   }
   const lastSeen=other?.seenAt?.toMillis()??room.startedAt?.toMillis();
