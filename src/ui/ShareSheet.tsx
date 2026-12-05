@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { playSfx } from '@/lib/sfx';
 import { Animated, Clipboard, Easing, Linking, Platform, Pressable, Share, View } from 'react-native';
 import { Art, ArtButton, box, Dimmer, Label } from './primitives';
 import { shareToApp, supportsDirectImageSharing } from './shareToApp';
@@ -53,7 +54,7 @@ function SharePanel({ targets, onPick, isDisabled, note, onClose, closeLabel, la
   const close = () => canClose() && Animated.timing(slide,{toValue:0,duration:160,easing:Easing.in(Easing.quad),useNativeDriver:Platform.OS!=='web'}).start(onClose);
   return <View accessibilityViewIsModal pointerEvents="box-none" style={box(0,0,393,852)}>
     <Dimmer />
-    <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={close} style={box(0,0,393,589)} />
+    <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={()=>{playSfx('tap');close();}} style={box(0,0,393,589)} />
     <Animated.View pointerEvents="box-none" testID="result-share-dialog" style={[box(0,589,393,247),{transform:[{translateY:slide.interpolate({inputRange:[0,1],outputRange:[300,0]})}]}]}>
       <Art asset="share_screen/share_your_results_container.png" x={15.5} y={0} w={362} />
       {targets.map(([key,label],i)=>{
@@ -87,7 +88,7 @@ function InviteShareSheet({ message, capture, onClose }: { message: string; capt
     if (locked.current) return;
     locked.current=true;setBusy(true);setNote('');
     try {
-      if (key==='copy') { Clipboard.setString(message); setNote('COPIED!'); }
+      if (key==='copy') { Clipboard.setString(message); setNote('COPIED!'); playSfx('success'); }
       else if (key==='instagram') await shareToApp('instagram', await capture!(), message);
       else await TEXT_LINKS[key]!(message);
     } catch { setNote(`${INVITE_TARGETS.find(([k])=>k===key)![1].toUpperCase()} IS NOT AVAILABLE`); }
@@ -111,7 +112,7 @@ function ResultShareSheet({image,message,onClose,preparing=false,preparationErro
     locked.current=true;setBusy(true);
     setNote('');
     try {
-      if(key==='download') {await saveImage(image);setNote(Platform.OS==='web'?'IMAGE DOWNLOADED':'IMAGE SAVED');}
+      if(key==='download') {await saveImage(image);setNote(Platform.OS==='web'?'IMAGE DOWNLOADED':'IMAGE SAVED');playSfx('success');}
       else if(key==='more') await shareImage(image,message,file);
       else if(key!=='copy') await shareToApp(key,image,message);
     } catch { /* Keep operational failures out of the artwork; another action can be tried. */ }

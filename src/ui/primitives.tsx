@@ -5,6 +5,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
 import { artwork, type Artwork } from './artwork';
 import { localSource } from './preload';
+import { playSfx, type Sfx } from '@/lib/sfx';
+import { useHover } from './hover';
 
 export const CANVAS = { width: 393, height: 852 };
 export type Rect = { x: number; y: number; w?: number; h?: number };
@@ -159,7 +161,8 @@ export function Label({ children, x, y, w = 393, h = 35, size = 16, color = '#ff
   </View>;
 }
 
-export function ArtButton({ asset = 'game_mode_screen/button.png', x, y, w, h, title, onPress, disabled, dimDisabled = true, size = 16, accessibilityLabel, children, selected = false }: Rect & { asset?: Artwork; title?: string; onPress: () => void; disabled?: boolean; dimDisabled?: boolean; size?: number; accessibilityLabel?: string; children?: ReactNode; selected?: boolean }) {
+/** `sound` is the effect played on press: a tap by default, null for none. */
+export function ArtButton({ asset = 'game_mode_screen/button.png', x, y, w, h, title, onPress, disabled, dimDisabled = true, size = 16, accessibilityLabel, children, selected = false, sound = 'tap' }: Rect & { asset?: Artwork; title?: string; onPress: () => void; disabled?: boolean; dimDisabled?: boolean; size?: number; accessibilityLabel?: string; children?: ReactNode; selected?: boolean; sound?: Sfx | null }) {
   const item = artwork[asset];
   const width = w ?? item.width / 4;
   const height = h ?? width * item.height / item.width;
@@ -172,7 +175,7 @@ export function ArtButton({ asset = 'game_mode_screen/button.png', x, y, w, h, t
     if (value) Animated.timing(press, { toValue: 1, duration: 70, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE_DRIVER }).start();
     else Animated.spring(press, { toValue: 0, speed: 30, bounciness: 12, useNativeDriver: NATIVE_DRIVER }).start();
   });
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? title} accessibilityState={{ disabled: !!disabled, selected }} disabled={disabled} onPress={onPress} onPressIn={to(1)} onPressOut={to(0)} style={box(x,y,width,height)}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? title} accessibilityState={{ disabled: !!disabled, selected }} disabled={disabled} onPress={() => { if (sound) playSfx(sound); onPress(); }} onPressIn={to(1)} onPressOut={to(0)} style={box(x,y,width,height)}>
     <Animated.View style={[box(0, 0, width, height), { transform: [{ translateY: press.interpolate({ inputRange: [0, 1], outputRange: [0, 3] }) }] }]}>
       <Art asset={asset} x={0} y={0} w={width} h={height} />
       {title && <Label x={3} y={(height-size*1.35)/2} w={width-6} h={size*1.7} size={size} outline={1.5}>{title}</Label>}
@@ -191,7 +194,7 @@ export function BackButton({ onPress }: { onPress: () => void }) {
 export function TextLink({ title, x, y, w, onPress, size = 10, underline = true, align = 'center' }: Rect & { title: string; onPress: () => void; size?: number; underline?: boolean; align?: TextStyle['textAlign'] }) {
   const lines = title.split('\n');
   const width = w ?? 300, lineHeight = size * 1.35;
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} style={box(x,y,width,Math.max(32,lines.length*size*1.6+10))}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={() => { playSfx('tap'); onPress(); }} style={box(x,y,width,Math.max(32,lines.length*size*1.6+10))}>
     <Label x={0} y={5} w={width} h={lines.length*size*1.6+4} size={size} align={align}>{title}</Label>
     {/* The designs' underline: a thin white line inside a 3px black band, once per line (pixel font is monospaced). */}
     {underline && lines.map((line, i) => {
@@ -301,7 +304,7 @@ export function PixelEditable({ label, value, onChangeText, x, y, width, size: b
     {/* The email keyboard on phones only: on web an email-type field hides its caret position, so it stays plain text. */}
     <TextInput ref={input} allowFontScaling={false} {...hiddenInputProps} accessibilityLabel={label} value={value}
       // Move the caret with each edit right away (the platform's selection event can lag behind typing on web).
-      onChangeText={next => { const typed = next.length - (value.length - (selection.end - selection.start)); const at = Math.max(0, Math.min(next.length, selection.start + typed)); setSelection({ start: at, end: at }); onChangeText(next); }}
+      onChangeText={next => { const typed = next.length - (value.length - (selection.end - selection.start)); const at = Math.max(0, Math.min(next.length, selection.start + typed)); setSelection({ start: at, end: at }); if (next !== value) playSfx('typing', 0.7); onChangeText(next); }}
       onSelectionChange={e => setSelection(e.nativeEvent.selection)}
       onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} onSubmitEditing={onSubmitEditing}
       secureTextEntry={secure} inputMode={numeric ? 'numeric' : email && Platform.OS !== 'web' ? 'email' : 'text'} autoComplete={email ? 'email' : 'off'}
@@ -334,7 +337,7 @@ export function PixelInput({ label, value, onChangeText, x = 43, y, w = 306.25, 
     <Pressable accessible={false} onPress={() => focusAtEnd(input.current, value.length)} style={box(0,0,w,72.25)} />
     <PixelEditable focusRef={input} hitExtra={20} label={label} value={value} onChangeText={onChangeText} x={INPUT_LEFT} y={INPUT_TOP} width={textWidth} size={INPUT_FONT}
       secure={secure && !revealed} email={email} maxLength={maxLength} autoFocus={autoFocus} />
-    {secure && <Pressable accessibilityRole="button" accessibilityLabel={revealed ? 'Hide password' : 'Show password'} onPress={() => setRevealed(v => !v)} hitSlop={10} style={box(EYE_X - 4, 18, 40, 36)}>
+    {secure && <Pressable accessibilityRole="button" accessibilityLabel={revealed ? 'Hide password' : 'Show password'} onPress={() => { playSfx('tap'); setRevealed(v => !v); }} hitSlop={10} style={box(EYE_X - 4, 18, 40, 36)}>
       {/* Open eye while hidden (tap to show); crossed-out eye while visible (tap to hide), centred on the same spot. */}
       {revealed
         ? <Art asset="authentiction_screen/hide_password.png" x={4} y={6} w={31.5} />
@@ -351,6 +354,8 @@ export function Dimmer() {
 }
 
 export function ArtworkDialog({ asset, onClose, continueButton = false, title, body }: { asset: Artwork; onClose: () => void; continueButton?: boolean; title?: string; body?: string }) {
+  // OK dialogs report a problem; the Continue dialog is the account-created success.
+  useEffect(() => { playSfx(continueButton ? 'success' : 'errorPopup'); }, [continueButton]);
   return <View accessibilityViewIsModal style={StyleSheet.absoluteFill}>
     <Dimmer />
     <Enter from="scale">
@@ -362,8 +367,40 @@ export function ArtworkDialog({ asset, onClose, continueButton = false, title, b
   </View>;
 }
 
+/**
+ * Moves canvas-positioned children up and down in whole pixels, like a retro sprite (see useHover): `rise` hops up
+ * from the designed spot and lands back, otherwise it bobs either side of it. Purely decorative: never takes touches.
+ * `amplitude` 0 holds it still (e.g. in share previews).
+ */
+export function Bob({ amplitude, period, phase = 0, rise = false, children }: { amplitude: number; period: number; phase?: number; rise?: boolean; children: ReactNode }) {
+  const offset = useHover({ amplitude, period, phase, rise });
+  return <Animated.View pointerEvents="none" style={[box(0, 0, CANVAS.width, CANVAS.height), { pointerEvents: 'none', transform: [{ translateY: offset }] }]}>{children}</Animated.View>;
+}
+
+/**
+ * Idle "breathing" for a character standing on something: it stretches up (and, unless `rise`, squashes down) by
+ * `amount` canvas px in whole-pixel steps, anchored at `feetY`, so the feet never leave the ground or its painted
+ * shadow. `height` is the group's height (feet to top of headgear), which turns pixels into a scale.
+ */
+export function Stretch({ feetY, height, amount, period, phase = 0, rise = false, children }: { feetY: number; height: number; amount: number; period: number; phase?: number; rise?: boolean; children: ReactNode }) {
+  const offset = useHover({ amplitude: amount, period, phase, rise });   // px; rise gives 0 .. -amount
+  const scaleY = Animated.add(1, Animated.multiply(offset, -1 / height));
+  return <Animated.View pointerEvents="none" style={[box(0, feetY - height, CANVAS.width, height), { pointerEvents: 'none', transformOrigin: 'bottom', transform: [{ scaleY }] }]}>
+    <View style={box(0, height - feetY, CANVAS.width, CANVAS.height)}>{children}</View>
+  </Animated.View>;
+}
+
+// Each decorative rock, paper and scissors floats on its own rhythm, so a screen's three never move in step.
+const DECOR_RHYTHM = { Stone: { amplitude: 3, period: 2800, phase: 0 }, Paper: { amplitude: 4, period: 2300, phase: 0.33 }, Scissors: { amplitude: 3, period: 3100, phase: 0.66 } } as const;
+
+/** A decorative rock / paper / scissors sprite, floating gently in whole pixels. */
+export function FloatingDecor({ asset, ...rect }: Rect & { asset: Artwork }) {
+  const kind = asset.includes('Stone') ? 'Stone' : asset.includes('Paper') ? 'Paper' : 'Scissors';
+  return <Bob {...DECOR_RHYTHM[kind]}><Art asset={asset} {...rect} /></Bob>;
+}
+
 export function HeaderDecor({ title, x, y, w, rockX = 5, rockY = 20, paperX = 338, paperY = 44, scissorsX = 80, scissorsY = 99 }: { title: Artwork; x: number; y: number; w?: number; rockX?: number; rockY?: number; paperX?: number; paperY?: number; scissorsX?: number; scissorsY?: number }) {
-  return <><Art asset="general/Stone.png" x={rockX} y={rockY} w={84.75} /><Art asset={title} x={x} y={y} w={w} /><Art asset="general/Paper.png" x={paperX} y={paperY} w={48} /><Art asset="general/Scissors.png" x={scissorsX} y={scissorsY} w={48.5} /></>;
+  return <><FloatingDecor asset="general/Stone.png" x={rockX} y={rockY} w={84.75} /><Art asset={title} x={x} y={y} w={w} /><FloatingDecor asset="general/Paper.png" x={paperX} y={paperY} w={48} /><FloatingDecor asset="general/Scissors.png" x={scissorsX} y={scissorsY} w={48.5} /></>;
 }
 
 const styles = StyleSheet.create({

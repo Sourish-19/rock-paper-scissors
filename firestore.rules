@@ -237,7 +237,7 @@ service cloud.firestore {
       allow read: if true;
       allow create: if request.auth != null
         && request.resource.data.uid == request.auth.uid
-        && name.matches('^[a-z0-9_]{3,12}$');
+        && name.matches('^[a-z0-9_]{3,6}$');
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid;
     }

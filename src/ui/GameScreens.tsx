@@ -4,13 +4,15 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { onSnapshot, updateDoc } from 'firebase/firestore';
 import { useGameStore, type Choice } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
-import { Art, Backdrop, ArtButton, box, CanvasEdges, Dimmer, GameCanvas, HeaderDecor, Label, Enter } from './primitives';
+import { Art, Backdrop, ArtButton, Bob, box, CanvasEdges, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, Enter } from './primitives';
 import { type Artwork } from './artwork';
+import { PopIn, useDots } from './motion';
 import { useAndroidBack } from './useAndroidBack';
 import { ConnectionScreen } from './ConnectionScreen';
 import { useRoomConnection } from './useRoomConnection';
 import { claimForfeit, revealOnlineMove, roomRef, settleOnlineRound, submitOnlineMove, type Move, type Room, winner } from './online';
 import { loadMoveSecret } from './moveSecret';
+import { playResultSounds, playSfx } from '@/lib/sfx';
 
 type Phase = 'selecting'|'waiting'|'counting'|'reveal'|'feedback';
 type Overlay = null|'pause'|'quit'|'restart';
@@ -28,6 +30,14 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
   onMove:(move:Move)=>void;onPause:()=>void;result?:RoundMark;waitingText?:string;
 }) {
   const reveal=phase==='reveal'||phase==='feedback';
+  const waitingDots=useDots(waitingText);
+  // Sounds follow the round's phases (shared by solo and online): a beep on each of 1, 2, 3, the whoosh on the
+  // last symbol (SHOOT), then the round's result.
+  useEffect(()=>{if(phase==='counting')playSfx(countdown<4?'countdown':'reveal');},[phase,countdown]);
+  useEffect(()=>{
+    if(phase==='feedback')playSfx(result==='win'?'roundWin':result==='lose'?'roundLoss':'roundDraw');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only on entering a phase, not when the result arrives
+  },[phase]);
   const mineMove=reveal?mine:null,opponentMove=reveal?opponent:null;
   const size=(move:Choice)=>move==='paper'?{w:177,h:385}:move==='scissors'?{w:187,h:385}:{w:188,h:319};
   const top=size(opponentMove),bottom=size(mineMove);
@@ -74,23 +84,24 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
       <Art asset={hand(mineMove,false)} x={bottomX+shadowDx(mineMove)} y={bottomY} w={bottom.w} h={bottom.h} tint="#000" opacity={0.65}/>
       <Art asset={hand(mineMove,false)} x={bottomX} y={bottomY} w={bottom.w} h={bottom.h}/>
     </Animated.View>
-    {/* Names up to the 12-character signup limit stay on one line: wide boxes, shrinking only when needed. */}
+    {/* Names stay on one line (including longer ones from before the 6-character limit): wide boxes, shrinking only when needed. */}
     <Label x={27} y={27} w={280} h={26} size={Math.min(16, 280 / Math.max(opponentName.length, 1))} align="left">{opponentName.toUpperCase()}</Label>
     <Label x={186} y={718} w={180} h={26} size={Math.min(15, 180 / Math.max(name.length, 1))} align="right">{name.toUpperCase()}</Label>
     {Array.from({length:maxRounds},(_,i)=><View key={i}>
       <Art asset="game_screen/empty_score.png" x={27} y={75+i*36} w={36}/>
-      {decided[i]&&<Enter from="fade"><Art asset={decided[i]==='win'?'game_screen/lost_point.png':'game_screen/won_point.png'} x={27} y={75+i*36} w={36}/></Enter>}
+      {decided[i]&&<PopIn asset={decided[i]==='win'?'game_screen/lost_point.png':'game_screen/won_point.png'} x={27} y={75+i*36} w={36}/>}
       <Art asset="game_screen/empty_score.png" x={330} y={bottomPipY(i)} w={36}/>
-      {decided[i]&&<Enter from="fade"><Art asset={decided[i]==='win'?'game_screen/won_point.png':'game_screen/lost_point.png'} x={330} y={bottomPipY(i)} w={36}/></Enter>}
+      {decided[i]&&<PopIn asset={decided[i]==='win'?'game_screen/won_point.png':'game_screen/lost_point.png'} x={330} y={bottomPipY(i)} w={36}/>}
     </View>)}
     <ArtButton asset="game_screen/Settings Button.png" x={320} y={26} w={46} accessibilityLabel="Pause game" onPress={onPause}/>
-    {(['rock','paper','scissors'] as const).map((move,i)=><ArtButton key={move} asset="game_screen/control_buttons.png" x={39+i*121.5} y={754} w={72} accessibilityLabel={`Choose ${move}`} disabled={phase!=='selecting'} dimDisabled={false} onPress={()=>onMove(move)}>
+    {(['rock','paper','scissors'] as const).map((move,i)=><ArtButton key={move} asset="game_screen/control_buttons.png" x={39+i*121.5} y={754} w={72} accessibilityLabel={`Choose ${move}`} sound="select" disabled={phase!=='selecting'} dimDisabled={false} onPress={()=>onMove(move)}>
       {move==='rock'?<Art asset="game_screen/Stone.png" x={15} y={19} w={42}/>:move==='paper'?<Art asset="game_screen/Paper.png" x={20.5} y={21} w={33}/>:<Art asset="game_screen/Scissors.png" x={16} y={14} w={43}/>}
     </ArtButton>)}
-    {phase==='selecting'&&<Enter from="fade" duration={200}><Label x={29.5} y={countY} w={353} h={60} size={40} outline={3}>SHOOT</Label></Enter>}
+    {/* While waiting for a pick, SHOOT hops like an arcade "press start" prompt. */}
+    {phase==='selecting'&&<Enter from="fade" duration={200}><Bob amplitude={4} period={1000} rise><Label x={29.5} y={countY} w={353} h={60} size={40} outline={3}>SHOOT</Label></Bob></Enter>}
     {/* The designs place the countdown digits 12px left of where SHOOT sits. */}
     {phase==='counting'&&<Enter key={countdown} from="scale"><Label x={countdown<4?17.5:29.5} y={countY} w={353} h={60} size={40} color="#ffda00" outline={3}>{countdown<4?String(countdown):'SHOOT'}</Label></Enter>}
-    {phase==='waiting'&&<Enter from="fade"><Label x={25} y={414} w={343} size={12} color="#ffda00">{waitingText}</Label></Enter>}
+    {phase==='waiting'&&<Enter from="fade"><Label x={25} y={414} w={343} size={12} color="#ffda00">{waitingDots}</Label></Enter>}
     {phase==='feedback'&&<>
       <Dimmer/>
       <Enter from="scale">
@@ -99,8 +110,9 @@ export function Arena({ mine, opponent, phase, countdown, history, maxRounds, na
           <Label x={0} y={6} w={311} h={26} size={14}>NO POINT THIS ROUND,</Label>
           {/* The pixel font is monospaced (one glyph = font size wide), so "AGAIN!" is placed after "PLAY IT " to
               take the orange accent, as "WINS!" does in the decider box. */}
-          <Label x={57.5} y={36} w={112} h={26} size={14} align="left">PLAY IT</Label>
-          <Label x={169.5} y={36} w={84} h={26} size={14} align="left" color="#efa900">AGAIN!</Label>
+          {/* Left-aligned with spare width: Android draws the font slightly wider and would wrap the "!". */}
+          <Label x={57.5} y={36} w={130} h={26} size={14} align="left">PLAY IT</Label>
+          <Label x={169.5} y={36} w={130} h={26} size={14} align="left" color="#efa900">AGAIN!</Label>
         </View>}
         {result==='lose'&&<View style={[box(36,422,321,43),{backgroundColor:'#ffda00'}]}><Label x={0} y={4} w={321} h={40} size={15}>ONE POINT TO {opponentName==='BOT'?'BOT':'FRIEND'}</Label></View>}
       </Enter>
@@ -124,8 +136,12 @@ function RestartTab() {
 }
 
 function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }: {state:Overlay;setState:(state:Overlay)=>void;onResume:()=>void;onRestart:()=>void;onQuit:()=>void;online?:boolean}) {
-  const { soundVolume,setSoundVolume }=useMusic();
+  const { soundVolume,setSoundVolume,musicVolume,setMusicVolume }=useMusic();
   if(!state)return null;
+  // Five buttons 95px apart (the menu used to have four, 113px apart).
+  const toggle=(title:string,on:boolean,y:number,flip:()=>void)=><ArtButton asset="game_screen/button.png" x={100.5} y={y} w={192.25} accessibilityLabel={`Turn ${title.toLowerCase()} ${on?'off':'on'}`} sound={null} onPress={()=>{flip();playSfx('tap');}}>
+    <Label x={8} y={23} w={122} size={15}>{`${title} :`}</Label><Label x={133} y={23} w={48} size={15} color={on?'#7bcc00':'#d74747'}>{on?'ON':'OFF'}</Label>
+  </ArtButton>;
   return <View accessibilityViewIsModal style={box(0,0,393,852)}>
     <Backdrop asset="general/Sky.png"/>
     {/* Pause menu rises in; the quit/restart confirmations pop in. */}
@@ -134,11 +150,10 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
       <HeaderDecor title="game_screen/Group 83.png" x={70} y={46} w={248} paperX={318} paperY={38}/>
       <ArtButton asset="game_screen/button.png" x={100.5} y={222} w={192.25} title={online?'BACK TO MATCH':'RESUME'} size={online?12:16} onPress={onResume}/>
       {online && <Label x={20} y={185} w={353} size={9}>MATCH CONTINUES WHILE SETTINGS ARE OPEN</Label>}
-      <ArtButton asset="game_screen/button.png" x={100.5} y={335} w={192.25} title={online?'NEW DUEL':'RESTART'} onPress={()=>setState('restart')}/>
-      <ArtButton asset="game_screen/button.png" x={100.5} y={448} w={192.25} accessibilityLabel={soundVolume>0?'Turn sound off':'Turn sound on'} onPress={()=>setSoundVolume(soundVolume>0?0:4)}>
-        <Label x={8} y={23} w={122} size={15}>SOUND :</Label><Label x={133} y={23} w={48} size={15} color={soundVolume>0?'#7bcc00':'#d74747'}>{soundVolume>0?'ON':'OFF'}</Label>
-      </ArtButton>
-      <ArtButton asset="game_screen/quit_button.png" x={100.5} y={561} w={192.25} title="QUIT MATCH" size={15} onPress={()=>setState('quit')}/>
+      <ArtButton asset="game_screen/button.png" x={100.5} y={317} w={192.25} title={online?'NEW DUEL':'RESTART'} onPress={()=>setState('restart')}/>
+      {toggle('SOUND',soundVolume>0,412,()=>setSoundVolume(soundVolume>0?0:4))}
+      {toggle('MUSIC',musicVolume>0,507,()=>{void setMusicVolume(musicVolume>0?0:4);})}
+      <ArtButton asset="game_screen/quit_button.png" x={100.5} y={602} w={192.25} title="QUIT MATCH" size={15} onPress={()=>setState('quit')}/>
     </>:<>
       <Art asset="game_screen/exit_game_box.png" x={15.5} y={257} w={362}/>
       {state==='restart'&&<>
@@ -147,7 +162,7 @@ function PauseOverlay({ state,setState,onResume,onRestart,onQuit,online=false }:
         <View style={[box(39,327,315,60),{backgroundColor:'#ffd600'}]}/>
         <Label x={39} y={326} w={315} h={50} size={12} style={{lineHeight:24}}>{online?'START A NEW DUEL\nWITH YOUR FRIEND?':'ARE YOU SURE YOU\nWANT TO RESTART ?'}</Label>
       </>}
-      <Art asset="general/Stone.png" x={7} y={196} w={84.75}/><Art asset="general/Paper.png" x={336} y={319} w={48}/><Art asset="general/Scissors.png" x={51} y={409} w={48.5}/>
+      <FloatingDecor asset="general/Stone.png" x={7} y={196} w={84.75}/><FloatingDecor asset="general/Paper.png" x={336} y={319} w={48}/><FloatingDecor asset="general/Scissors.png" x={51} y={409} w={48.5}/>
       <ArtButton asset={state==='quit'?'game_screen/yes_exit_button.png':'game_mode_screen/button.png'} x={112.5} y={431} w={168.25} title={state==='quit'?'YES,EXIT':'YES'} onPress={state==='quit'?onQuit:onRestart}/>
       <ArtButton asset="game_mode_screen/button.png" x={112.5} y={523} w={168.25} title="CANCEL" onPress={()=>setState('pause')}/>
     </>}
@@ -179,8 +194,8 @@ export function SoloGameScreen() {
       const target=Math.ceil(state.maxRounds/2);
       // Drawn rounds are replayed, so the match only ends when someone wins the majority.
       if(state.userScore>=target||state.computerScore>=target){
-        if(state.userScore>state.computerScore){incrementStreak();router.replace('/game/victory');}
-        else if(state.userScore<state.computerScore){resetStreak();router.replace('/game/defeat');}
+        if(state.userScore>state.computerScore){incrementStreak();playResultSounds('win');router.replace('/game/victory');}
+        else if(state.userScore<state.computerScore){resetStreak();playResultSounds('lose');router.replace('/game/defeat');}
         else router.replace('/game/draw');
       }else{resetMatch();setPhase('selecting');}
     },1500);
@@ -205,6 +220,9 @@ function OnlineRound({room,myUid,onError,onPause,suspended=false}:{room:Room;myU
   const both=!!choices?.creatorChoice&&!!choices?.joinerChoice;
   const bothCommitted=!!choices?.creatorCommit&&!!choices?.joinerCommit;
   const myCommitted=!!choices?.[`${seat}Commit`];
+  const theirCommitted=!!choices?.[`${other}Commit`];
+  // A soft blip when the friend locks in their move (not when the round has already moved on to the countdown).
+  useEffect(()=>{if(theirCommitted&&!bothCommitted)playSfx('select',0.6);},[theirCommitted,bothCommitted]);
   const myRevealed=!!choices?.[`${seat}Choice`];
   const theirRevealed=!!choices?.[`${other}Choice`];
   const myMove=choices?.[`${seat}Choice`]??chosen;
@@ -272,7 +290,9 @@ export function MultiplayerGameScreen() {
       if(data.exits?.creatorExited||data.exits?.joinerExited){setLeft(true);return;}
       if(data.status==='finished'&&data.joiner&&!leaving&&!data.endedReason){
         const me=host?data.creator:data.joiner,opponent=host?data.joiner:data.creator;
-        setOnlineResult({roomId,myUid,matchId:data.matchId??0,me,opponent,outcome:me.score>opponent.score?'win':me.score<opponent.score?'lose':'draw'});
+        const outcome=me.score>opponent.score?'win':me.score<opponent.score?'lose':'draw';
+        setOnlineResult({roomId,myUid,matchId:data.matchId??0,me,opponent,outcome});
+        playResultSounds(outcome);
         router.replace('/game/online-result');
       }
     },()=>setUnavailable(true));

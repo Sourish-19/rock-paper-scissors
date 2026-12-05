@@ -4,8 +4,11 @@ import { db } from '@/lib/firebase';
 /**
  * Unique usernames. Each name is reserved as `usernames/{lowercased name}` holding only the owner's uid, so names
  * can be checked before sign-up (the collection is publicly readable) without exposing anyone's email.
+ * Names are 3-6 characters (firestore.rules enforces the same); accounts made earlier may keep longer ones.
  */
-export const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,12}$/;
+export const USERNAME_MAX = 6;
+export const USERNAME_PATTERN = new RegExp(`^[A-Za-z0-9_]{3,${USERNAME_MAX}}$`);
+export const USERNAME_HINT = `USE 3-${USERNAME_MAX} LETTERS,\nNUMBERS OR _ ONLY.`;
 export class UsernameTakenError extends Error { constructor() { super('Username taken'); } }
 
 const key = (name: string) => name.trim().toLowerCase();

@@ -1,31 +1,8 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Animated, Easing, Platform } from 'react-native';
 import { Art, box, CANVAS } from './primitives';
 import { artwork, type Artwork } from './artwork';
-
-/**
- * A looping hover offset in whole canvas pixels, so floating artwork steps like a retro sprite instead of gliding.
- * `rise` keeps it at or above its designed position (lifting off and settling back); otherwise it bobs ±amplitude.
- */
-function useHover({ amplitude, period, phase = 0, rise = false }: { amplitude: number; period: number; phase?: number; rise?: boolean }) {
-  const [time] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.timing(time, { toValue: 1, duration: period, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web' }));
-    loop.start();
-    return () => loop.stop();
-  }, [time, period]);
-  return useMemo(() => {
-    const samples = 48, inputRange: number[] = [], outputRange: number[] = [];
-    for (let i = 0; i < samples; i++) {
-      const angle = 2 * Math.PI * (i / samples + phase);
-      const offset = Math.round(rise ? -amplitude * (1 - Math.cos(angle)) / 2 : amplitude * Math.sin(angle));
-      // Hold each value for its whole slice: a step function, not a linear blend between samples.
-      inputRange.push(i / samples, (i + 1) / samples - 1e-4);
-      outputRange.push(offset, offset);
-    }
-    return time.interpolate({ inputRange, outputRange, extrapolate: 'clamp' });
-  }, [time, amplitude, phase, rise]);
-}
+import { useHover } from './hover';
 
 /** Moves canvas-positioned artwork by a shared hover offset (see useHover). */
 function Hover({ offset, children }: { offset: Animated.AnimatedInterpolation<number>; children: ReactNode }) {
@@ -168,4 +145,34 @@ export function BurstSprite({ progress, asset, x, y, w, from, layer, spin = -270
   ] }]}>
     <Art asset={asset} x={0} y={0} w={w} flip={flip} />
   </Animated.View>;
+}
+
+/**
+ * An 8-bit "pop": the sprite appears small, overshoots and settles in a few hard frames (no smooth tween),
+ * scaling about its own centre. For things that get earned, like a round's point pip.
+ */
+export function PopIn({ asset, x, y, w, delay = 0 }: { asset: Artwork; x: number; y: number; w: number; delay?: number }) {
+  const h = w * artwork[asset].height / artwork[asset].width;
+  const [t] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const run = Animated.timing(t, { toValue: 1, delay, duration: 280, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web' });
+    run.start();
+    return () => run.stop();
+  }, [t, delay]);
+  const frames = [0.35, 1.3, 0.9, 1.08, 1];
+  const inputRange: number[] = [], outputRange: number[] = [];
+  frames.forEach((scale, i) => { inputRange.push(i / frames.length, (i + 1) / frames.length - 1e-4); outputRange.push(scale, scale); });
+  const scale = t.interpolate({ inputRange, outputRange, extrapolate: 'clamp' });
+  return <Animated.View pointerEvents="none" style={[box(x, y, w, h), { pointerEvents: 'none', transform: [{ scale }] }]}>
+    <Art asset={asset} x={0} y={0} w={w} />
+  </Animated.View>;
+}
+
+/** Text whose trailing dots step 1 → 2 → 3 like a retro "loading" prompt (e.g. "WAITING FOR FRIEND..."). */
+export function useDots(text: string, ms = 400) {
+  const [count, setCount] = useState(3);
+  useEffect(() => { const timer = setInterval(() => setCount(c => c % 3 + 1), ms); return () => clearInterval(timer); }, [ms]);
+  const base = text.replace(/\.+$/, '');
+  // Padded with no-break spaces to a constant length (the pixel font is monospaced), so centred text stays put.
+  return base === text ? text : base + '.'.repeat(count) + String.fromCharCode(160).repeat(3 - count);
 }

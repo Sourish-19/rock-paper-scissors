@@ -6,9 +6,10 @@ import { auth } from '@/lib/firebase';
 import { GoogleSignInCancelled, GoogleSignInUnavailable, reauthenticateWithGoogle, signOutOfGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
-import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, box, CANVAS, Dimmer, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
+import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANVAS, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
 import { deleteSavedProfile } from '@/lib/profileSync';
-import { releaseUsername, reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { releaseUsername, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { playSfx } from '@/lib/sfx';
 import { BackCloud, BurstSprite, DriftingCloud, FrontCloud, HomeIsland, HoveringIsland, useBurst } from './motion';
 
 export function LoadingScreen() {
@@ -77,14 +78,23 @@ export function HomeScreen() {
   const router = useRouter();
   const { userProfile, setGameMode, resetScore, winStreak } = useGameStore();
   // Solo picks its length first; online goes to the lobby, where only the host picks it (when creating a room).
+  // Older names can be longer than today's 6-character limit: they shrink to fit the name box.
+  const nameSize = Math.min(7, 58 / Math.max(userProfile.username.length, 1));
+  // The crown and the streak are centred as one group; each digit of the pixel font is one font size wide.
+  const STREAK_GAP = 4, streak = String(winStreak);
+  const streakX = 108 - (13.25 + STREAK_GAP + streak.length * 8 - 1) / 2;
   const play = (mode: 'single' | 'multi') => { setGameMode(mode); resetScore(); router.push(mode === 'multi' ? '/online-lobby' : { pathname: '/game-mode', params: { mode } }); };
   return <GameCanvas background="home_screen/Sky.png">
     <Art asset="home_screen/profile_holder.png" x={27} y={26} w={117.75} />
     <Art asset={userProfile.gender === 'female' ? 'home_screen/female_profile_pic.png' : 'home_screen/male_profile_pic.png'} x={34} y={35} w={31} />
-    <Label x={73} y={36} w={65} h={14} size={Math.min(7, 65 / Math.max(userProfile.username.length, 1))} outline={1} strokeBoost={0} shadow={false}>{userProfile.username.toUpperCase()}</Label>
-    <Art asset="home_screen/CROWN BLOCKS.png" x={90} y={54} w={13.25} />
-    <Label x={108} y={55} w={28} h={13} size={8} outline={1} strokeBoost={0} shadow={false}>{winStreak}</Label>
-    <Art asset="home_screen/logo.png" x={24} y={79} w={345} />
+    {/* Name and crown + streak centred in the card's two boxes (their faces span x 76.75-139.25, centre 108;
+        name box centre y 38.6, crown box centre y 59.1). Measured: the pixel font's caps are centred 0.52 em below
+        the label top, and each glyph carries a blank column on its right (1/8 em), left out of the centring. */}
+    <Label x={77 + nameSize / 8} y={38.6 - 0.52 * nameSize} w={62} h={14} size={nameSize} outline={1} strokeBoost={0} shadow={false}>{userProfile.username.toUpperCase()}</Label>
+    <Art asset="home_screen/CROWN BLOCKS.png" x={streakX} y={59.1 - 5.5} w={13.25} />
+    <Label x={streakX + 13.25 + STREAK_GAP} y={59.1 - 0.52 * 8} w={40} h={13} size={8} outline={1} strokeBoost={0} shadow={false} align="left">{streak}</Label>
+    {/* The logo floats a couple of pixels, in steps, like the island below it. */}
+    <Bob amplitude={2} period={3400} phase={0.25}><Art asset="home_screen/logo.png" x={24} y={79} w={345} /></Bob>
     {/* Island, character, crumbles and clouds sit 40px higher than the design and the buttons 20px lower, so all three crumbles float clear of the buttons. */}
     <HomeIsland character={userProfile.gender === 'female' ? 'home_screen/SMILE_GIRL.png' : 'home_screen/SMILE_GUY.png'} />
     <ArtButton asset="home_screen/game_button.png" x={73} y={660} w={253} title="SOLO CHALLENGE" size={16} onPress={() => play('single')} />
@@ -108,10 +118,10 @@ export function GameModeScreen() {
   return <GameCanvas background="game_mode_screen/Sky.png">
     <BackCloud y={150} />
     <BackButton onPress={() => router.canGoBack() ? router.back() : router.replace(mode === 'multi' ? '/online-lobby' : '/home')} />
-    <Art asset="game_mode_screen/Stone.png" x={9} y={176} w={84.75} />
+    <FloatingDecor asset="game_mode_screen/Stone.png" x={9} y={176} w={84.75} />
     <Art asset="game_mode_screen/select_game_mode.png" x={40} y={227} w={313} />
-    <Art asset="game_mode_screen/Paper.png" x={304} y={302} w={48} />
-    <Art asset="game_mode_screen/Scissors.png" x={63} y={412} w={48.5} />
+    <FloatingDecor asset="game_mode_screen/Paper.png" x={304} y={302} w={48} />
+    <FloatingDecor asset="game_mode_screen/Scissors.png" x={63} y={412} w={48.5} />
     <FrontCloud x={-178} y={524} flip={false} />
     <ArtButton x={112.5} y={450} w={168.25} title="BEST OF 3" size={16} onPress={() => choose(3)} />
     <ArtButton x={112.5} y={542} w={168.25} title="BEST OF 5" size={16} onPress={() => choose(5)} />
@@ -135,6 +145,12 @@ function GenderTower({ gender, x, selected }: { gender: 'male' | 'female'; x: nu
     return () => spring.stop();
   }, [lift, selected]);
   const bursts = useBurst(3, { delay: 160, animate: selected });
+  // A pop as each star bursts out (timed to the burst above).
+  useEffect(() => {
+    if (!selected) return;
+    const pops = [0, 1, 2].map(i => setTimeout(() => playSfx('starPop', 0.8), 160 + i * 160 + 450));
+    return () => pops.forEach(clearTimeout);
+  }, [selected]);
   const tower = gender === 'male' ? 'gender_screen/guy_on_the_tower.png' : 'gender_screen/girl_on_the_tower.png';
   const from = { x: x + 88, y: 540 };
   const stars = (layer: 'back' | 'front') => selected && GENDER_STARS[gender].map((star, i) =>
@@ -173,7 +189,7 @@ export function GenderScreen() {
       const x = i === 0 ? 16 : 207;
       return <View key={g}>
         <GenderTower gender={g} x={x} selected={selected} />
-        <Pressable accessibilityRole="button" accessibilityLabel={`Select ${g} avatar`} accessibilityState={{ selected }} onPress={() => setGender(g)} style={box(x,410,175,442)} />
+        <Pressable accessibilityRole="button" accessibilityLabel={`Select ${g} avatar`} accessibilityState={{ selected }} onPress={() => { playSfx('select'); setGender(g); }} style={box(x,410,175,442)} />
       </View>;
     })}
     <FrontCloud asset="gender_screen/cloud_1.png" x={-198} y={654} flip={false} />
@@ -199,6 +215,7 @@ export function SettingsScreen() {
           // Reserve the new name (releasing the old one) before using it, so names stay unique.
           if (auth.currentUser) { await reserveUsername(username, auth.currentUser.uid, userProfile.username); await updateProfile(auth.currentUser, { displayName: username }); }
           setUserProfile({ ...userProfile, username });
+          playSfx('success');
         } catch (e) {
           if (e instanceof UsernameTakenError) { setNameDialog('taken'); return; }
           router.push({ pathname: '/oops', params: { returnTo: '/settings' } }); return;
@@ -223,7 +240,7 @@ export function SettingsScreen() {
     {rowText('USERNAME', 74.6, 249.5)}
     {rowText(':', 198.4, 249.5)}
     {editing
-      ? <PixelEditable focusRef={nameInput} label="Edit username" value={name} onChangeText={setName} upper autoFocus maxLength={12} onSubmitEditing={save}
+      ? <PixelEditable focusRef={nameInput} label="Edit username" value={name} onChangeText={setName} upper autoFocus maxLength={USERNAME_MAX} onSubmitEditing={save}
           x={NAME_X} y={259 - nameSize * 0.7} width={NAME_W} size={nameSize} align="left" slide={false} color="#fff" outline={ROW_OUTLINE} />
       : rowText(shownName, NAME_X, 259 - nameSize * 0.675, nameSize)}
     {rowText('GENDER', 74.6, 340.5)}
@@ -246,8 +263,8 @@ export function SettingsScreen() {
         <Art asset="settings_screen/music_outter_box.png" x={124+i*30} y={control.y+24} w={24.25} />
         {i < control.value && <Enter from="fade" duration={160}><Art asset="settings_screen/volume_value.png" x={124+i*30+6} y={control.y+24+6} w={12.25} /></Enter>}
       </View>)}
-      <ArtButton asset="settings_screen/minus_button.png" x={44} y={control.y+12} w={48} accessibilityLabel={`Decrease ${control.title.toLowerCase()}`} onPress={()=>control.setter(Math.max(0,control.value-1))} />
-      <ArtButton asset="settings_screen/PLUS BUTTON.png" x={302} y={control.y+12} w={48} accessibilityLabel={`Increase ${control.title.toLowerCase()}`} onPress={()=>control.setter(Math.min(5,control.value+1))} />
+      <ArtButton asset="settings_screen/minus_button.png" x={44} y={control.y+12} w={48} accessibilityLabel={`Decrease ${control.title.toLowerCase()}`} sound={control.title==='SOUND'?null:'tap'} onPress={()=>{control.setter(Math.max(0,control.value-1));if(control.title==='SOUND')playSfx('tap');}} />
+      <ArtButton asset="settings_screen/PLUS BUTTON.png" x={302} y={control.y+12} w={48} accessibilityLabel={`Increase ${control.title.toLowerCase()}`} sound={control.title==='SOUND'?null:'tap'} onPress={()=>{control.setter(Math.min(5,control.value+1));if(control.title==='SOUND')playSfx('tap');}} />
     </View>)}
     <ArtButton asset="settings_screen/log_out_button.png" x={112.5} y={640} w={168.25} title="LOG OUT" onPress={()=>router.push('/logout')} />
     {/* Required by the App Store and Google Play for apps that create accounts. */}
@@ -255,7 +272,7 @@ export function SettingsScreen() {
     {editing && <><Dimmer /><Enter from="scale">{profileRows}<Art asset="settings_screen/activr_state.png" x={293} y={0} w={100} /></Enter></>}
     <ArtButton asset="settings_screen/edit_button.png" x={320} y={26} w={46} accessibilityLabel={editing ? 'Save profile' : 'Edit profile'} onPress={save} />
     {nameDialog === 'taken' && <ArtworkDialog asset="authentiction_screen/username_taken.png" onClose={() => setNameDialog(null)} />}
-    {nameDialog === 'invalid' && <ArtworkDialog asset="authentiction_screen/missing_info.png" title="USERNAME" body={'USE 3-12 LETTERS,\nNUMBERS OR _ ONLY.'} onClose={() => setNameDialog(null)} />}
+    {nameDialog === 'invalid' && <ArtworkDialog asset="authentiction_screen/missing_info.png" title="USERNAME" body={USERNAME_HINT} onClose={() => setNameDialog(null)} />}
   </GameCanvas>;
 }
 
@@ -264,6 +281,8 @@ export function LogoutScreen() {
   const { setUserSession, resetScore } = useGameStore();
   const [busy, setBusy] = useState(false);
   const signingOut = useRef(false);
+  // A disappointed crowd greets the "are you sure?" (also on delete account, and on defeat).
+  useEffect(() => { playSfx('defeatCrowd'); }, []);
   const confirm = async () => {
     if (signingOut.current) return;
     signingOut.current = true;
@@ -290,9 +309,9 @@ export function LogoutScreen() {
     <Label x={79} y={275} w={235} h={30} size={19} outline={2} shadow={false}>LOG OUT ?</Label>
     <View style={[box(88,328,218,52),{backgroundColor:'#ffd600'}]} />
     <Label x={58} y={333} w={277} h={42} size={16} outline={2} shadow={false}>{'ARE YOU SURE YOU\nWANT TO LOG OUT ?'}</Label>
-    <Art asset="settings_screen/Stone.png" x={14} y={205} w={74} />
-    <Art asset="settings_screen/Paper.png" x={335} y={319} w={49} />
-    <Art asset="settings_screen/Scissors.png" x={53} y={410} w={45} />
+    <FloatingDecor asset="settings_screen/Stone.png" x={14} y={205} w={74} />
+    <FloatingDecor asset="settings_screen/Paper.png" x={335} y={319} w={49} />
+    <FloatingDecor asset="settings_screen/Scissors.png" x={53} y={410} w={45} />
     <ArtButton asset="game_screen/yes_exit_button.png" x={112.5} y={431} w={168.25} title="YES" accessibilityLabel="Yes, log out" disabled={busy} onPress={confirm} />
     <ArtButton x={112.5} y={523} w={168.25} title="CANCEL" accessibilityLabel="Cancel logout" disabled={busy} onPress={()=>router.canGoBack()?router.back():router.replace('/settings')} />
   </GameCanvas>;
@@ -311,6 +330,9 @@ export function DeleteAccountScreen() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const deleting = useRef(false);
+  useEffect(() => { playSfx('defeatCrowd'); }, []);
+  // Every message here is a problem (wrong password, too many tries, wrong Google account...).
+  useEffect(() => { if (message) playSfx('errorPopup'); }, [message]);
   const cancel = () => router.canGoBack() ? router.back() : router.replace('/settings');
   const confirm = async () => {
     if (deleting.current) return;
@@ -353,8 +375,8 @@ export function DeleteAccountScreen() {
     <Label x={60} y={188} w={273} h={30} size={14.5} outline={2} shadow={false}>DELETE ACCOUNT ?</Label>
     <View style={[box(88,241,218,52),{backgroundColor:'#ffd600'}]} />
     <Label x={33} y={246} w={327} h={42} size={11} outline={2} shadow={false} style={{lineHeight:20}}>{'THIS REMOVES YOUR ACCOUNT,\nNAME AND STREAK FOR GOOD.'}</Label>
-    <Art asset="settings_screen/Stone.png" x={14} y={118} w={74} />
-    <Art asset="settings_screen/Paper.png" x={335} y={300} w={49} />
+    <FloatingDecor asset="settings_screen/Stone.png" x={14} y={118} w={74} />
+    <FloatingDecor asset="settings_screen/Paper.png" x={335} y={300} w={49} />
     {usesPassword && <>
       <PixelInput label="Password" y={380} value={password} onChangeText={v => { setPassword(v); setMessage(''); }} error={!!message} secure />
       <Label x={58} y={354} w={285} h={24} size={14} outline={2} shadow={false} align="left">PASSWORD</Label>
@@ -362,6 +384,6 @@ export function DeleteAccountScreen() {
     {!!message && <Label x={18} y={462} w={357} h={30} size={10} color="#ffda00">{message}</Label>}
     <ArtButton asset="game_screen/yes_exit_button.png" x={112.5} y={500} w={168.25} title={busy ? 'DELETING...' : 'DELETE'} accessibilityLabel="Yes, delete my account" disabled={busy} onPress={confirm} />
     <ArtButton x={112.5} y={592} w={168.25} title="CANCEL" accessibilityLabel="Cancel account deletion" disabled={busy} onPress={cancel} />
-    <Art asset="settings_screen/Scissors.png" x={40} y={600} w={45} />
+    <FloatingDecor asset="settings_screen/Scissors.png" x={40} y={600} w={45} />
   </GameCanvas>;
 }

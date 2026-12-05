@@ -4,8 +4,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { onSnapshot, runTransaction, updateDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useGameStore } from '@/store/gameStore';
-import { AnchorBottom, Art, ArtButton, BackButton, Dimmer, GameCanvas, HeaderDecor, Label, box, Enter } from './primitives';
-import { BackCloud, BurstSprite, FloatingBalloon, FrontCloud, useBurst } from './motion';
+import { AnchorBottom, Art, ArtButton, BackButton, Dimmer, GameCanvas, HeaderDecor, Label, Stretch, box, Enter } from './primitives';
+import { BackCloud, BurstSprite, FloatingBalloon, FrontCloud, useBurst, useDots } from './motion';
 import { ShareSheet } from './ShareSheet';
 import { captureScreen, releaseImage, type CaptureDetails } from './capture';
 import { useResultCapture } from './useResultCapture';
@@ -13,12 +13,27 @@ import { artwork, type Artwork } from './artwork';
 import { localSource } from './preload';
 import { acceptRematch, leaveFinishedRoom, roomRef, type Room } from './online';
 import { useAndroidBack } from './useAndroidBack';
+import { playResultSounds, playSfx } from '@/lib/sfx';
 
 type Outcome = 'win' | 'lose' | 'draw';
 const folders = { win: 'victory_screen_solo_match', lose: 'defeat_screen_solo_match', draw: 'draw_screen_solo_match' } as const;
 const onlineFolder = 'victory_defeat_draw_screen_online_duel_match';
 const names = { win: 'victory', lose: 'defeat', draw: 'draw' } as const;
 const asset = (folder: string, name: string) => `${folder}/${name}.png` as Artwork;
+
+/**
+ * The result's sound on opening: the jingle and crowd were usually started already when the match was decided
+ * (playResultSounds ignores this repeat then); on victory, a pop as each star bursts out (useBurst's defaults).
+ */
+function useResultSounds(outcome: Outcome, enabled: boolean) {
+  useEffect(() => {
+    if (!enabled) return;
+    playResultSounds(outcome);
+    if (outcome !== 'win') return;
+    const pops = [0, 1, 2].map(i => setTimeout(() => playSfx('starPop', 0.9), 250 + i * 160 + 450));
+    return () => pops.forEach(clearTimeout);
+  }, [outcome, enabled]);
+}
 
 // Canvas point at the centre of the solo victory character, where the stars start.
 const SOLO_STAR_ORIGIN = { x: 200, y: 570 };
@@ -45,12 +60,14 @@ function SoloArtwork({ outcome, sharing = false }: { outcome: Outcome; sharing?:
     </>}
     <Art asset={asset(folder,outcome === 'win' ? 'Victory Stadium' : 'Defeated Stadium')} x={71} y={699} w={243} />
     {stars('back')}
-    <Art asset={asset(folder,character)} x={female || outcome !== 'win' ? 86 : 81} y={427} h={315} />
-    {outcome === 'win' && <>
-      <Art asset={asset(folder,'CROWN_BLOCKS')} x={150} y={389} w={83} />
-      {stars('front')}
-    </>}
-    {outcome === 'lose' && <Art asset={asset(folder,'Group 33')} x={116} y={388} w={161.75} />}
+    {/* Idle, in whole-pixel steps and anchored at the feet (they stay on the podium's painted shadow): the winner
+        springs up and settles, the loser breathes slowly; headgear moves along. Still in the share preview. */}
+    <Stretch feetY={742} height={354} amount={sharing ? 0 : outcome === 'win' ? 8 : 3} period={outcome === 'win' ? 1100 : 3000} rise={outcome === 'win'}>
+      <Art asset={asset(folder,character)} x={female || outcome !== 'win' ? 86 : 81} y={427} h={315} />
+      {outcome === 'win' && <Art asset={asset(folder,'CROWN_BLOCKS')} x={150} y={389} w={83} />}
+      {outcome === 'lose' && <Art asset={asset(folder,'Group 33')} x={116} y={388} w={161.75} />}
+    </Stretch>
+    {stars('front')}
     {!sharing && <FrontCloud x={-198} y={654} flip={false} />}
   </>;
 }
@@ -82,9 +99,13 @@ function OnlineArtwork() {
       </>}
       <Art asset={asset(onlineFolder,won ? "victor's_stadium" : "defeated's_stadium")} x={x} y={won ? 635 : 666} w={170.25} />
       {stars('back')}
-      <Art asset={character} x={x+(won?11:12)} y={y} h={220} />
-      {won && <><Art asset={asset(onlineFolder,'CROWN_BLOCKS')} x={x+51} y={411} w={74} />{stars('front')}</>}
-      {!won && !draw && <Art asset={asset(onlineFolder,'clown')} x={x+39} y={453} w={100} />}
+      {/* Idle like the solo results, feet planted: the winner springs, the other breathes (out of step). */}
+      <Stretch feetY={y + 220} height={y + 220 - (won ? 411 : y)} amount={won ? 6 : 2} period={won ? 1100 : 3000} rise={won} phase={i * 0.5}>
+        <Art asset={character} x={x+(won?11:12)} y={y} h={220} />
+        {won && <Art asset={asset(onlineFolder,'CROWN_BLOCKS')} x={x+51} y={411} w={74} />}
+        {!won && !draw && <Art asset={asset(onlineFolder,'clown')} x={x+39} y={453} w={100} />}
+      </Stretch>
+      {stars('front')}
       <Label x={x-5} y={803} w={180} size={15} color={won?'#ffdf00':'#b69c8d'} outline={2}>{player.username.toUpperCase()}</Label>
     </React.Fragment>;
   })}<FrontCloud x={-198} y={654} flip={false} /></AnchorBottom>;
@@ -104,6 +125,7 @@ export function ResultComposition({ outcome, online = false, post = false, shari
   const { matchState,winStreak } = useGameStore();
   const folder = online ? onlineFolder : folders[outcome];
   const width = outcome === 'win' ? 288 : outcome === 'lose' ? 248 : 168;
+  useResultSounds(outcome, !sharing);
   return <>
     <HeaderDecor title={asset(folder,names[outcome])} x={(393-width)/2-2.5} y={46} w={width} {...soloDecor[outcome]} />
     {post ? <Enter key="post" from="scale"><ArtButton asset={asset(folder,'rematch_home_button')} x={126} y={174} w={168.25} title="REMATCH" onPress={onRematch!} /><ArtButton asset={asset(folder,'rematch_home_button')} x={126} y={266} w={168.25} title="HOME" onPress={onHome!} /></Enter> : <Enter key="score" from="fade">
@@ -117,7 +139,7 @@ export function ResultComposition({ outcome, online = false, post = false, shari
       <Label x={79} y={265} w={140} size={20} align="left" outline={2.5}>STREAK</Label>
       <Label x={218.5} y={265} w={20} size={20} outline={2.5}>:</Label>
       <Label x={199} y={266} w={120} size={20} align="right" color="#ffd600" outline={2.5}>{winStreak}</Label>
-      {onShare && <View ref={shareControlRef} collapsable={false} testID="result-share-control" pointerEvents="box-none" style={box(0,0,393,852)}><ArtButton asset={asset(folder,'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" onPress={onShare!}>
+      {onShare && <View ref={shareControlRef} collapsable={false} testID="result-share-control" pointerEvents="box-none" style={box(0,0,393,852)}><ArtButton asset={asset(folder,'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" sound="cameraSnap" onPress={onShare!}>
         <Label x={0} y={11.5} w={100} size={13} outline={2}>SHARE</Label>
       </ArtButton></View>}
     </Enter>}
@@ -128,7 +150,7 @@ export function ResultComposition({ outcome, online = false, post = false, shari
 
 function ResultControls({outcome,post,onShare,onNext,capturing}: {outcome:Outcome;post:boolean;onShare:()=>void;onNext:()=>void;capturing:boolean}) {
   return <>
-    {!post && <ArtButton asset={asset(folders[outcome],'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" disabled={capturing} dimDisabled={false} onPress={onShare}>
+    {!post && <ArtButton asset={asset(folders[outcome],'share_button')} x={148} y={322} w={100} accessibilityLabel="Share result" sound="cameraSnap" disabled={capturing} dimDisabled={false} onPress={onShare}>
       <Label x={0} y={11.5} w={100} size={13} outline={2}>SHARE</Label>
     </ArtButton>}
     {!post && <ArtButton asset={asset(folders[outcome],'next_button')} x={320} y={779} w={46} accessibilityLabel="Next" disabled={capturing} onPress={onNext} />}
@@ -166,6 +188,13 @@ export function OnlineResultScreen() {
       if (next.status === 'playing' && (next.matchId ?? 0) > result.matchId) router.replace({pathname:'/game/multiplayer',params:{roomId:result.roomId,myUid:result.myUid}});
     },() => setMessage('CONNECTION LOST. TRY AGAIN.'));
   },[result,router]);
+  const waitingForFriend = useDots('WAITING FOR YOUR FRIEND...');
+  // A chime when the friend's rematch request pops up.
+  const requested = !!room?.rematch && !room.rematch.deniedBy && !room.exits.creatorExited && !room.exits.joinerExited && room.rematch.requestedBy !== result?.myUid;
+  useEffect(() => { if (requested) playSfx('rematchRequest'); }, [requested]);
+  // A blip for bad news under the buttons: rematch declined, friend left, room closed, connection problems.
+  const notice = message || (room && (room.exits.creatorExited || room.exits.joinerExited) ? 'left' : room?.rematch?.deniedBy ? 'declined' : '');
+  useEffect(() => { if (notice) playSfx('errorPopup'); }, [notice]);
   if (!result) return <GameCanvas><Label x={20} y={330} w={353} h={70}>PLAY AN ONLINE DUEL FIRST</Label><ArtButton x={112.5} y={450} title="HOME" onPress={() => router.dismissTo('/home')} /></GameCanvas>;
   const action = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch { setMessage('COULD NOT CONNECT. TRY AGAIN.'); } finally { setBusy(false); } };
   const request = () => action(() => runTransaction(db,async transaction => {
@@ -181,7 +210,7 @@ export function OnlineResultScreen() {
   const incoming = !friendLeft && room?.rematch && !room.rematch.deniedBy && room.rematch.requestedBy !== result.myUid;
   return <GameCanvas captureRef={capture.ref} overlay={<><ResultControls outcome={result.outcome} post={post || !!incoming} onShare={capture.capture} onNext={() => setPost(true)} capturing={capture.capturing} />{capture.opened && capture.details && <ResultShareContent shareImage={capture.image} shareDetails={capture.details} onClose={capture.close} />}</>}>
     <ResultComposition outcome={result.outcome} online post={post} onRematch={request} onHome={leaveResult} />
-    {!friendLeft && room?.rematch?.requestedBy===result.myUid && !room.rematch.deniedBy && <Label x={20} y={350} w={353} size={10}>WAITING FOR YOUR FRIEND...</Label>}
+    {!friendLeft && room?.rematch?.requestedBy===result.myUid && !room.rematch.deniedBy && <Label x={20} y={350} w={353} size={10}>{waitingForFriend}</Label>}
     {(message || friendLeft || room?.rematch?.deniedBy) && <Label x={15} y={370} w={363} size={10}>{message || (friendLeft ? 'YOUR FRIEND HAS LEFT' : 'REMATCH DECLINED')}</Label>}
     {incoming && <><Dimmer /><Enter from="scale"><Art asset={asset(onlineFolder,'rematch_request')} x={15.5} y={257} w={362} />
       <View style={[box(36,318,321,64),{backgroundColor:'#ffd600'}]} />

@@ -5,7 +5,7 @@ import { auth } from '@/lib/firebase';
 import { GoogleSignInCancelled, GoogleSignInUnavailable, signInWithGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { Art, ArtButton, ArtworkDialog, GameCanvas, HeaderDecor, Label, PixelInput, TextLink } from './primitives';
-import { claimExistingUsername, isUsernameAvailable, reserveUsername, USERNAME_PATTERN, UsernameTakenError } from './usernames';
+import { claimExistingUsername, isUsernameAvailable, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
 import { BackCloud, FrontCloud } from './motion';
 import { type Artwork } from './artwork';
 
@@ -44,7 +44,7 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     // The artwork's baked copy names username + password; spell out the fields this form actually needs.
     if (missing.length) { setDialog({art:'authentiction_screen/missing_info.png',body:signup?'PLEASE ENTER USERNAME,\nEMAIL ID AND PASSWORD.':'PLEASE ENTER EMAIL ID\nAND PASSWORD.'}); return; }
     const name = username.trim();
-    if (signup && !USERNAME_PATTERN.test(name)) { setInvalid(['username']); setDialog({art:'authentiction_screen/missing_info.png',title:'USERNAME',body:'USE 3-12 LETTERS,\nNUMBERS OR _ ONLY.'}); return; }
+    if (signup && !USERNAME_PATTERN.test(name)) { setInvalid(['username']); setDialog({art:'authentiction_screen/missing_info.png',title:'USERNAME',body:USERNAME_HINT}); return; }
     setBusy(true);
     try {
       if (signup) {
@@ -84,7 +84,7 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     <HeaderDecor title={signup?'authentiction_screen/sign_up.png':'authentiction_screen/Vector.png'} x={40} y={93} w={313} rockY={48} paperY={90} scissorsY={141} />
     <FrontCloud y={600} />
     {/* Sign-in only needs email + password: its two fields and everything below are spaced to fill the same area. */}
-    {signup && <PixelInput label="Username" y={233} value={username} onChangeText={setUsername} error={invalid.includes('username')} maxLength={12} />}
+    {signup && <PixelInput label="Username" y={233} value={username} onChangeText={setUsername} error={invalid.includes('username')} maxLength={USERNAME_MAX} />}
     <PixelInput label="Email address" y={signup?339:262} value={email} onChangeText={setEmail} error={invalid.includes('email')} email />
     <PixelInput label="Password" y={signup?445:384} value={password} onChangeText={setPassword} error={invalid.includes('password')} secure />
     {signup && <Label x={58} y={220} w={285} h={24} size={16} outline={2} shadow={false} align="left" color={labelColor('username')}>USERNAME</Label>}
