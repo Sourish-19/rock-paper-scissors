@@ -98,7 +98,7 @@
   <header>
     <img class="logo" src="assets/logo.png" alt="Rock Paper Scissors">
     <h1 class="title">PRIVACY POLICY</h1>
-    <p class="meta">ANDROID &amp; iOS APP · EFFECTIVE 28 NOV 2026</p>
+    <p class="meta">ANDROID &amp; iOS APP · EFFECTIVE 5 DEC 2026</p>
   </header>
 
   <div class="frame"><div class="sheet">
@@ -113,13 +113,13 @@
         <tr><td>Email address and password</td><td>To create your account and sign you in. Your password is handled by Firebase Authentication and is never visible to us.</td><td>Firebase Authentication (Google)</td></tr>
         <tr><td>Username</td><td>Shown to your opponent in online duels, and reserved so no one else can take it.</td><td>Cloud Firestore (Google)</td></tr>
         <tr><td>Avatar choice and win streak</td><td>So your profile follows you to a new phone.</td><td>Cloud Firestore, and on your phone</td></tr>
-        <tr><td>Online match data: room code, moves, scores, connection times</td><td>To run a duel between two players fairly, including reconnecting after a dropped connection.</td><td>Cloud Firestore; each room is deleted when both players leave</td></tr>
+        <tr><td>Online match data: room code, moves, scores, connection times</td><td>To run a duel between two players fairly, including reconnecting after a dropped connection.</td><td>Cloud Firestore; deleted when both players leave a finished match or when you delete your account. A room left open stops working after 24 hours but may remain stored</td></tr>
         <tr><td>Result images</td><td>When you tap Share or Download, the game makes a picture of your result. It is saved to your photos or sent to the app you pick, only when you choose to.</td><td>Your phone, and the app you share it to</td></tr>
         <tr><td>Settings (sound and music volume)</td><td>To remember your preferences.</td><td>Your phone only</td></tr>
       </tbody>
     </table>
-    <p>If you sign in with Google (web version), we receive your Google account's email address and name from Google
-    to create your account.</p>
+    <p>If you sign in with Google (on Android or the web), we receive your Google account's email address and name from
+    Google to create your account.</p>
 
     <h2>Permissions</h2>
     <ul>
@@ -138,12 +138,14 @@
     <h2>How long we keep it</h2>
     <ul>
       <li>Account, username and profile: until you delete your account.</li>
-      <li>Online rooms: deleted when both players leave the match.</li>
+      <li>Online rooms: deleted when both players leave a finished match, or when you delete your account. A room that
+      is left open stops working after 24 hours, but its record (room code, usernames, moves) may remain stored.</li>
     </ul>
 
     <h2 class="danger">Delete your account</h2>
-    <p>Open <strong>Settings → Delete account</strong> in the app and confirm with your password. This permanently
-    deletes your account, frees your username and removes your saved profile. If you cannot open the app, email us
+    <p>Open <strong>Settings → Delete account</strong> in the app and confirm with your password (or, if you signed in
+    with Google, by choosing your Google account again). This permanently deletes your account, frees your username,
+    removes your saved profile and the online rooms you created or joined on that phone. If you cannot open the app, email us
     from the address you signed up with and we will delete it for you.</p>
 
     <h2>Children</h2>
