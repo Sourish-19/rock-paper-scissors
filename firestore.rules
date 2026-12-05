@@ -204,6 +204,8 @@ service cloud.firestore {
           && d.roundChoices == {} && d.roundWinners == {}
           && d.exits == {'creatorExited': false, 'joinerExited': false}
           && d.get('matchId', 0) == 0
+          // The phone's clock in ms (display only; never trusted for timing), so a number, not free-form data.
+          && d.createdAt is int && d.createdAt > 0
           // Rooms carry an expiry for Firestore's TTL clean-up; it cannot be pushed far into the future.
           && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt < request.time + duration.value(2, 'd');
       }
@@ -238,9 +240,12 @@ service cloud.firestore {
     match /usernames/{name} {
       allow get: if true;
       allow list: if false;
+      // Exactly { uid, name }: these documents are public, so they may not carry anything else.
       allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid', 'name'])
         && request.resource.data.uid == request.auth.uid
-        && name.matches('^[a-z0-9_]{3,6}$');
+        && name.matches('^[a-z0-9_]{3,6}$')
+        && request.resource.data.name is string && request.resource.data.name.lower() == name;
       allow delete: if request.auth != null
         && resource.data.uid == request.auth.uid;
     }
