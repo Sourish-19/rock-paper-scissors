@@ -54,7 +54,7 @@ A solo best-of-3 win needs at least 2 rounds. Each round has fixed timers the pl
 
 ### Needs your decision or a paid plan
 
-- **#16:** your Firebase Auth console checklist (above). Also test Google popup sign-in inside the itch.io iframe.
+- ~~**#16:** your Firebase Auth console checklist.~~ **Done (5 Dec 2026):** only Email/Password and Google are enabled, no email-link sign-in, unused authorized domains removed, email enumeration protection on, password minimum 8. The app now checks 8+ characters at sign-up and handles the policy's error code (0344a7d). **Still to do at the web release:** add the itch.io frame domain to Authorized domains, and test the Google popup inside the itch.io iframe.
 - **#20:** App Check. Not for the itch.io release. For Play: native Play Integrity bridged into the JS SDK, which retires the sideloaded APK.
 - ~~**#21:** restrict the Android API key (in `google-services.json`) to the app's package and SHA-1 in the Cloud console.~~ **Done (5 Dec 2026).** When the app goes on Play, add the Play App Signing SHA-1 to this key and to the Firebase Android app.
 - **#23:** a `production` EAS profile (`.aab`) before Play.
