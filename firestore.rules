@@ -208,8 +208,9 @@ service cloud.firestore {
           && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt < request.time + duration.value(2, 'd');
       }
 
-      // Get one room by its code (joining needs it); nobody can list every room.
-      allow get: if signedIn();
+      // Get one room by its code; nobody can list every room. Once a guest is seated only the two players can read
+      // it: outsiders may only see a room that is still waiting for a guest (to join it), or learn that a code is free.
+      allow get: if signedIn() && (resource == null || isPlayer() || resource.data.status == 'waiting');
       allow list: if false;
       allow create: if signedIn() && validNewRoom();
       // Route on the fields a write touches, so each request checks only the one or two transitions it could be

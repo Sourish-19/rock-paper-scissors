@@ -51,7 +51,8 @@ await deny('creating a room with a guest already seated', () => setDoc(room(HOST
 await deny('creating a best-of-7 room', () => setDoc(room(HOST, '100004'), newRoom('100004', { maxRounds: 7 })));
 await deny('an expiry far in the future (dodging clean-up)', () => setDoc(room(HOST, '100005'), newRoom('100005', { expireAt: later(24 * 5) })));
 await deny('starting with a head-start score', () => setDoc(room(HOST, '100006'), newRoom('100006', { creator: { ...player(HOST, 'H'), score: 2 } })));
-await allow('anyone signed in reads a room by its code', () => getDoc(room(OUTSIDER, '100001')));
+await allow('anyone signed in reads a waiting room by its code (to join it)', () => getDoc(room(OUTSIDER, '100001')));
+await allow('anyone signed in learning that a code is free', () => getDoc(room(OUTSIDER, '199999')));
 await deny('listing every room', () => getDocs(collection(db(OUTSIDER), 'rooms')));
 await deny('signed-out reads', () => getDoc(doc(env.unauthenticatedContext().firestore(), 'rooms', '100001')));
 
@@ -59,6 +60,9 @@ await deny('signed-out reads', () => getDoc(doc(env.unauthenticatedContext().fir
 await deny('host joining their own room', () => updateDoc(room(HOST, '100001'), { joiner: player(HOST, 'H'), status: 'ready' }));
 await deny('joining with points already on the board', () => updateDoc(room(GUEST, '100001'), { joiner: { ...player(GUEST, 'G'), score: 1 }, status: 'ready' }));
 await allow('guest joins a waiting room', () => updateDoc(room(GUEST, '100001'), { joiner: player(GUEST, 'GUESTY'), status: 'ready' }));
+await deny('an outsider reading a room once a guest is seated', () => getDoc(room(OUTSIDER, '100001')));
+await allow('the seated guest reading the room', () => getDoc(room(GUEST, '100001')));
+await allow('the host reading the room', () => getDoc(room(HOST, '100001')));
 await deny('a third player taking the seat', () => updateDoc(room(OUTSIDER, '100001'), { joiner: player(OUTSIDER, 'O'), status: 'ready' }));
 await deny('guest starting the match', () => updateDoc(room(GUEST, '100001'), { status: 'playing' }));
 await allow('host starts the match', () => updateDoc(room(HOST, '100001'), { status: 'playing' }));
@@ -89,6 +93,8 @@ await deny('settling but skipping a round number', () => updateDoc(room(HOST, '1
 await deny('host renaming the guest while settling', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, 'joiner.username': 'LOSER', status: 'playing', currentRound: 2 }));
 await allow('either player settles the round correctly (rock beats scissors)', () => updateDoc(room(GUEST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 1, 'joiner.score': 0, status: 'playing', currentRound: 2 }));
 await deny('settling the same round twice', () => updateDoc(room(HOST, '100001'), { 'roundWinners.1': 'creator', 'creator.score': 2, 'joiner.score': 0, status: 'finished', currentRound: 2 }));
+
+await deny('an outsider reading a live match (names, presence, moves)', () => getDoc(room(OUTSIDER, '100001')));
 
 // ---------------------------------------------------------------- direct tampering
 await deny('host editing the guest\'s score', () => updateDoc(room(HOST, '100001'), { 'joiner.score': 0, 'creator.score': 2 }));
@@ -155,6 +161,8 @@ await deny('accepting after the requester went home (no ghost match)', () => upd
 
 // ---------------------------------------------------------------- leaving and deleting
 await seed('100060', finished('100060'));
+await deny('an outsider reading a finished match', () => getDoc(room(OUTSIDER, '100060')));
+await allow('a player reading their finished match', () => getDoc(room(GUEST, '100060')));
 await allow('leaving a finished match', () => updateDoc(room(GUEST, '100060'), { 'exits.joinerExited': true }));
 await deny('guest deleting while the host is still on the result screen', () => deleteDoc(room(GUEST, '100060')));
 await allow('host leaves the finished match too', () => updateDoc(room(HOST, '100060'), { 'exits.creatorExited': true }));

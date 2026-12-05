@@ -97,7 +97,12 @@ export default function OnlineLobbyScreen() {
         t.update(ref,{joiner:player,status:'ready'});
       });
       setCode(entered);
-    }catch(e){setMessage(e instanceof Error?e.message:'COULD NOT JOIN ROOM');}finally{setBusy(null);}
+    }catch(e){
+      // Our own checks throw plain Errors with a player-facing message. Firebase errors carry a code instead: outsiders
+      // may not read a room once it has a guest (firestore.rules), so a refused read means the room is taken.
+      const code=(e as {code?:string}).code;
+      setMessage(code==='permission-denied'?'ROOM IS FULL OR PLAYING':code?'COULD NOT JOIN ROOM':e instanceof Error?e.message:'COULD NOT JOIN ROOM');
+    }finally{setBusy(null);}
   };
   const leave = async()=>{
     try{if(code)await runTransaction(db,async transaction=>{
