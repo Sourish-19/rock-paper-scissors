@@ -58,12 +58,14 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     try {
       if (signup) {
         // Check first (no account is created for a taken name), then reserve atomically once signed in.
-        if (!(await isUsernameAvailable(name))) throw new UsernameTakenError();
+        if (!(await isUsernameAvailable(name, auth.currentUser?.uid))) throw new UsernameTakenError();
         const result = await createUserWithEmailAndPassword(auth,email.trim(),password);
         // Reserves the name and creates the new account's profile pointing at it, in one transaction.
         try { await reserveUsername(name, result.user.uid, undefined, { gender: useGameStore.getState().userProfile.gender ?? 'male', winStreak: 0 }); }
         catch (e) { await result.user.delete().catch(() => {}); throw e; }   // someone took it in the meantime
-        await updateProfile(result.user,{displayName:name});
+        // The name is reserved and the profile made: a failed display-name update must not strand the new account
+        // (the next sign-in makes the display name match).
+        await updateProfile(result.user,{displayName:name}).catch(() => {});
         acceptUser(result.user);
         setDialog({art:'authentiction_screen/account_created.png',created:true});
       } else { const result = await signInWithEmailAndPassword(auth,email.trim(),password); acceptUser(result.user); router.replace('/home'); }

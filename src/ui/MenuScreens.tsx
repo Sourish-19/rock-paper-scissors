@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { deleteUser, EmailAuthProvider, reauthenticateWithCredential, signOut, updateProfile } from 'firebase/auth';
-import { auth } from '@/lib/firebase';
+import { auth, db } from '@/lib/firebase';
 import { GoogleSignInCancelled, GoogleSignInUnavailable, reauthenticateWithGoogle, signOutOfGoogle } from '@/lib/googleAuth';
 import { useGameStore } from '@/store/gameStore';
 import { useMusic } from '@/components/MusicProvider';
 import { AnchorBottom, Art, ArtButton, ArtworkDialog, BackButton, Bob, box, CANVAS, Dimmer, FloatingDecor, GameCanvas, HeaderDecor, Label, PixelEditable, PixelInput, TextLink, focusAtEnd, Enter } from './primitives';
 import { deleteSavedProfile, forgetPendingStreak } from '@/lib/profileSync';
 import { leaveRoomForGood, limitsRef } from './online';
-import { deleteDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc } from 'firebase/firestore';
 import { forgetRooms, roomsOf } from './recentRooms';
 import { forgetAllMoveSecrets } from './moveSecret';
 import { releaseUsername, reserveUsername, USERNAME_HINT, USERNAME_MAX, USERNAME_PATTERN, UsernameTakenError } from './usernames';
@@ -217,8 +217,13 @@ export function SettingsScreen() {
         if (!USERNAME_PATTERN.test(username)) { setNameDialog('invalid'); return; }
         try {
           // Reserve the new name (releasing the old one) before using it, so names stay unique.
-          if (auth.currentUser) { await reserveUsername(username, auth.currentUser.uid, userProfile.username); await updateProfile(auth.currentUser, { displayName: username }); }
-          setUserProfile({ ...userProfile, username });
+          // Reserve the new name (releasing the old one, moving the profile) first; from then on it is the account's
+          // name, even if updating the display name fails (the next sign-in or room entry fixes that).
+          if (auth.currentUser) {
+            await reserveUsername(username, auth.currentUser.uid, userProfile.username);
+            setUserProfile({ ...userProfile, username });
+            await updateProfile(auth.currentUser, { displayName: username }).catch(() => {});
+          } else setUserProfile({ ...userProfile, username });
           playSfx('success');
         } catch (e) {
           if (e instanceof UsernameTakenError) { setNameDialog('taken'); return; }
@@ -353,7 +358,10 @@ export function DeleteAccountScreen() {
     try {
       if (usesPassword) await reauthenticateWithCredential(current, EmailAuthProvider.credential(current.email ?? '', password));
       else await reauthenticateWithGoogle(current);
+      // The name the profile points to is the reserved one; the display name may be stale (a half-failed rename).
+      const saved = await getDoc(doc(db, 'profiles', current.uid)).then(s => s.exists() ? String(s.data().username ?? '') : '').catch(() => '');
       const name = current.displayName || useGameStore.getState().userProfile.username;
+      if (saved && saved.toLowerCase() !== name.toLowerCase()) await releaseUsername(saved, current.uid).catch(() => {});
       // Rooms this account made or joined on this phone: delete or leave them, so no uid or name is left behind.
       for (const code of await roomsOf(current.uid)) await leaveRoomForGood(code, current.uid).catch(() => {});
       await forgetRooms(current.uid);

@@ -74,6 +74,17 @@ function candidates(from: string): string[] {
  */
 export async function ensureReservedUsername(user: User, seed?: ProfileSeed): Promise<string> {
   const current = user.displayName?.trim() ?? '';
+  // The profile names the account's reserved username. If the display name differs (a rename whose display-name
+  // update failed), the profile's name wins and the display name is repaired.
+  const saved = await getDoc(profileRef(user.uid));
+  const linked = saved.exists() ? String(saved.data().username ?? '').trim() : '';
+  if (linked && linked !== current && LEGACY_PATTERN.test(linked)) {
+    const owned = await getDoc(ref(linked));
+    if (owned.exists() && owned.data().uid === user.uid) {
+      await updateProfile(user, { displayName: linked }).catch(() => {});
+      return linked;
+    }
+  }
   if (LEGACY_PATTERN.test(current)) {
     const owned = await getDoc(ref(current));
     if (owned.exists() && owned.data().uid === user.uid) {

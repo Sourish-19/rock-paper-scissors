@@ -200,7 +200,7 @@ export function OnlineResultScreen() {
   const notice = message || (room && (room.exits.creatorExited || room.exits.joinerExited) ? 'left' : room?.rematch?.deniedBy ? 'declined' : '');
   useEffect(() => { if (notice) playSfx('errorPopup'); }, [notice]);
   if (!result) return <GameCanvas><Label x={20} y={330} w={353} h={70}>PLAY AN ONLINE DUEL FIRST</Label><ArtButton x={112.5} y={450} title="HOME" onPress={() => router.dismissTo('/home')} /></GameCanvas>;
-  const action = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch { setMessage('COULD NOT CONNECT. TRY AGAIN.'); } finally { setBusy(false); } };
+  const action = async (fn: () => Promise<unknown>) => { setBusy(true); try { await fn(); } catch (e) { setMessage(e instanceof Error && e.message === 'Friend left' ? 'YOUR FRIEND HAS LEFT' : 'COULD NOT CONNECT. TRY AGAIN.'); } finally { setBusy(false); } };
   const request = () => action(() => runTransaction(db,async transaction => {
     const ref = roomRef(result.roomId); const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error('Room closed');
