@@ -40,6 +40,7 @@ const SOLO_STAR_ORIGIN = { x: 200, y: 570 };
 
 function SoloArtwork({ outcome, sharing = false }: { outcome: Outcome; sharing?: boolean }) {
   const female = useGameStore(s => s.userProfile.gender === 'female');
+  const username = useGameStore(s => s.userProfile.username);
   const folder = folders[outcome];
   const character = outcome === 'win' ? `SMILE ${female ? 'GIRL' : 'GUY'}` : outcome === 'lose' ? `cry_${female ? 'girl' : 'guy'}` : `SAD ${female ? 'GIRL' : 'GUY'}`;
   // Victory stars burst out from behind the character to their places (static in the share preview).
@@ -69,6 +70,9 @@ function SoloArtwork({ outcome, sharing = false }: { outcome: Outcome; sharing?:
     </Stretch>
     {stars('front')}
     {!sharing && <FrontCloud x={-198} y={654} flip={false} />}
+    {/* The player's name on the podium's front face, as in online duels, so a shared screenshot shows who won.
+        Drawn after the front cloud so it is always readable. */}
+    <Label x={71 + 243 / 2 - 90} y={803} w={180} size={15} color={outcome === 'win' ? '#ffdf00' : '#b69c8d'} outline={2}>{username.toUpperCase()}</Label>
   </>;
 }
 
