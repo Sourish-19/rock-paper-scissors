@@ -56,7 +56,7 @@ A solo best-of-3 win needs at least 2 rounds. Each round has fixed timers the pl
 
 - **#16:** your Firebase Auth console checklist (above). Also test Google popup sign-in inside the itch.io iframe.
 - **#20:** App Check. Not for the itch.io release. For Play: native Play Integrity bridged into the JS SDK, which retires the sideloaded APK.
-- **#21:** restrict the Android API key (in `google-services.json`) to the app's package and SHA-1 in the Cloud console.
+- ~~**#21:** restrict the Android API key (in `google-services.json`) to the app's package and SHA-1 in the Cloud console.~~ **Done (5 Dec 2026).** When the app goes on Play, add the Play App Signing SHA-1 to this key and to the Firebase Android app.
 - **#23:** a `production` EAS profile (`.aab`) before Play.
 - **#26:** the remaining 12 advisories wait for the next Expo SDK (expo-router 58), plus firebase's Node-only gRPC.
 - **Paid plan (Blaze):** a TTL policy to actually delete expired rooms, or Cloud Functions for server-verified streaks. Neither is required.
