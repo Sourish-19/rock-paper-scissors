@@ -1,4 +1,15 @@
-# Welcome to your Expo app 👋
+# Rock Paper Scissors
+
+A pixel-art Rock Paper Scissors game: play solo against the bot, or challenge a friend to an online duel with a room code.
+
+## Play
+
+- **In your browser:** https://rock-paper-scissors-59w.pages.dev
+- **Android (APK):** [Download the APK](https://expo.dev/artifacts/eas/PiYkFSQv9b-bqw9KXeO16HU7kjZ1xkri3VZSx4yTUc0.apk). Open it on your phone and allow installing from your browser if Android asks.
+
+---
+
+## For developers
 
 This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
 
