@@ -273,7 +273,7 @@ export function SettingsScreen() {
     <ArtButton asset="settings_screen/log_out_button.png" x={112.5} y={640} w={168.25} title="LOG OUT" onPress={()=>router.push('/logout')} />
     {/* Required by the App Store and Google Play for apps that create accounts. */}
     <TextLink title="Delete account" x={96.5} y={726} w={200} size={10} onPress={()=>router.push('/delete-account')} />
-    {editing && <><Dimmer /><Enter from="scale">{profileRows}<Art asset="settings_screen/activr_state.png" x={293} y={0} w={100} /></Enter></>}
+    {editing && <><Dimmer /><Enter from="scale">{profileRows}</Enter></>}
     <ArtButton asset="settings_screen/edit_button.png" x={320} y={26} w={46} accessibilityLabel={editing ? 'Save profile' : 'Edit profile'} onPress={save} />
     {nameDialog === 'taken' && <ArtworkDialog asset="authentiction_screen/username_taken.png" onClose={() => setNameDialog(null)} />}
     {nameDialog === 'invalid' && <ArtworkDialog asset="authentiction_screen/missing_info.png" title="USERNAME" body={USERNAME_HINT} onClose={() => setNameDialog(null)} />}
