@@ -250,8 +250,9 @@ export function SettingsScreen() {
     {rowText('GENDER', 74.6, 340.5)}
     {rowText(':', 165, 340.5)}
     <Enter key={userProfile.gender ?? 'male'} from="fade" duration={200}><Label x={196.7} y={340.5} w={104} size={ROW_SIZE} outline={ROW_OUTLINE} shadow={false}>{(userProfile.gender ?? 'male').toUpperCase()}</Label></Enter>
-    <ArtButton asset="settings_screen/LEFT ARROW.png" x={180.5} y={339} w={15.25} accessibilityLabel="Previous avatar" onPress={gender} />
-    <ArtButton asset="settings_screen/RIGHT ARROW.png" x={304} y={339} w={15.25} accessibilityLabel="Next avatar" onPress={gender} />
+    {/* The avatar changes only in edit mode (like the name); outside it the arrows look the same but don't respond. */}
+    <ArtButton asset="settings_screen/LEFT ARROW.png" x={180.5} y={339} w={15.25} accessibilityLabel="Previous avatar" disabled={!editing} dimDisabled={false} onPress={gender} />
+    <ArtButton asset="settings_screen/RIGHT ARROW.png" x={304} y={339} w={15.25} accessibilityLabel="Next avatar" disabled={!editing} dimDisabled={false} onPress={gender} />
   </>;
   return <GameCanvas background="settings_screen/Sky.png" keyboard>
     <BackCloud y={440} />
