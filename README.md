@@ -5,7 +5,8 @@ A pixel-art Rock Paper Scissors game: play solo against the bot, or challenge a 
 ## Play
 
 - **In your browser:** https://rock-paper-scissors-59w.pages.dev
-- **Android (APK):** [Download the APK](https://expo.dev/artifacts/eas/PiYkFSQv9b-bqw9KXeO16HU7kjZ1xkri3VZSx4yTUc0.apk). Open it on your phone and allow installing from your browser if Android asks.
+- **Android (APK):** download it from the itch.io page: https://sourish-19.itch.io/rock-paper-scissors. Open it on your phone and allow installing from your browser if Android asks.
+- **iPhone / iPad:** play in Safari at the browser link above (Share → Add to Home Screen keeps it like an app).
 
 ---
 
