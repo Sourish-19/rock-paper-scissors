@@ -12,7 +12,8 @@ import { startProfileSync } from '@/lib/profileSync';
 import '../src/ui/global.css';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
-const GAME_ROUTES = ['game/index', 'game/multiplayer', 'game/victory', 'game/defeat', 'game/draw', 'game/online-result'] as const;
+// No iOS edge swipe on matches, their results and the online lobby (whose rooms are left through its own Back button).
+const GAME_ROUTES = ['game/index', 'game/multiplayer', 'game/victory', 'game/defeat', 'game/draw', 'game/online-result', 'online-lobby'] as const;
 // Screens crossfade natively on phones (both ways); on web each screen fades itself in (see GameCanvas).
 export default function RootLayout() {
   const [loaded, error] = useFonts({ PressStart2P_400Regular });

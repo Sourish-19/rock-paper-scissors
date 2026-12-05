@@ -10,7 +10,7 @@ import { Art, ArtButton, BackButton, Bob, box, Dimmer, GameCanvas, HeaderDecor, 
 import { BackCloud, FrontCloud, useDots } from './motion';
 import { ShareSheet } from './ShareSheet';
 import * as Crypto from 'expo-crypto';
-import { limitsRef, ROOM_COOLDOWN_MS, roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
+import { leaveLobbyRoom, limitsRef, ROOM_COOLDOWN_MS, roomExpiry, roomRef, startRoomMatch, type Player, type Room } from './online';
 import { claimFreshCode, ROOM_CODE_PATTERN, roomCodeFrom } from './roomCode';
 import { rememberRoom } from './recentRooms';
 import { adoptReservedUsername } from './accountName';
@@ -25,8 +25,16 @@ export default function OnlineLobbyScreen() {
   const router = useRouter();
   // Rooms are protected by Firestore rules, so players act as their signed-in Firebase account.
   const [uid,setUid] = useState(()=>auth.currentUser?.uid ?? '');
+  // Leaving the lobby any other way than the Back button (a swipe, the system) still leaves the room, so a guest is
+  // never left waiting for a host who is gone. Not when the match is starting (the lobby gives way to the match).
+  const leaving=useRef(false),entering=useRef(false),joined=useRef({code:'',uid:''});
   const [mode,setMode] = useState<'entry'|'create'|'join'>('entry');
   const [code,setCode] = useState('');
+  useEffect(()=>{joined.current={code,uid};},[code,uid]);
+  useEffect(()=>()=>{
+    const {code:room,uid:me}=joined.current;
+    if(room&&me&&!entering.current&&!leaving.current)void leaveLobbyRoom(room,me).catch(()=>{});
+  },[]);
   const [input,setInput] = useState('');
   const [room,setRoom] = useState<Room|null>(null);
   const [busy,setBusy] = useState<'joining'|'creating'|'entering'|null>(null);
@@ -52,10 +60,10 @@ export default function OnlineLobbyScreen() {
   useEffect(()=>{
     if(!code)return;
     return onSnapshot(roomRef(code), snapshot=>{
-      if(!snapshot.exists()){setRoom(null);setCode('');setMode('entry');setMessage('HOST CLOSED THE ROOM');return;}
+      if(!snapshot.exists()){setRoom(null);setCode('');setMode('entry');if(!leaving.current)setMessage('HOST CLOSED THE ROOM');return;}
       const data = snapshot.data() as Room;
       setRoom(data);
-      if(data.status==='playing')setBusy('entering');
+      if(data.status==='playing'){entering.current=true;setBusy('entering');}
     },()=>{setMessage('ROOM CONNECTION FAILED. TRY AGAIN.');setBusy(null);});
   },[code]);
   useEffect(()=>{
@@ -72,8 +80,12 @@ export default function OnlineLobbyScreen() {
       if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
       // Each new room stamps limits/{uid}.lastRoomAt in the same transaction (the cooldown). Rules published before the
       // cooldown refuse that stamp, so on a refusal the room is tried once more without it.
+      // `readable` tells a taken code (its read is refused) apart from a refusal of our own write (read fine).
+      let readable=false;
       const attempt=(candidate:string,stamp:boolean)=>runTransaction(db,async t=>{
+        readable=false;
         const ref=roomRef(candidate);if((await t.get(ref)).exists())return false;
+        readable=true;
         const data:Room={roomId:candidate,status:'waiting',maxRounds:rounds,currentRound:1,creator:player,joiner:null,roundChoices:{},roundWinners:{},exits:{creatorExited:false,joinerExited:false},createdAt:Date.now(),matchId:0,expireAt:roomExpiry()};
         t.set(ref,data);
         if(stamp)t.set(limitsRef(player.uid),{lastRoomAt:serverTimestamp()});
@@ -82,7 +94,14 @@ export default function OnlineLobbyScreen() {
       // Codes come from a CSPRNG; a code already in use (or refused: someone else's seated or expired room) is retried.
       const created=await claimFreshCode(()=>roomCodeFrom(Crypto.getRandomBytes),async candidate=>{
         try{return await attempt(candidate,true);}
-        catch(e){if((e as {code?:string}).code!=='permission-denied')throw e;return attempt(candidate,false);}
+        catch(e){if((e as {code?:string}).code!=='permission-denied')throw e;}
+        try{return await attempt(candidate,false);}
+        catch(e){
+          // The code was free, yet our room was refused even without the stamp: the rules refuse our data (e.g. the
+          // profile or crowns), not the code, so trying more codes won't help.
+          if((e as {code?:string}).code==='permission-denied'&&readable)throw new Error('Room refused');
+          throw e;
+        }
       });
       if(!created)throw new Error('Room codes busy');
       lastRoomCreatedAt=Date.now();
@@ -108,11 +127,14 @@ export default function OnlineLobbyScreen() {
     const entered=input.trim().toUpperCase();
     if(!ROOM_CODE_PATTERN.test(entered)){setMessage('ENTER THE SIX-DIGIT ROOM CODE');return;}
     setBusy('joining');setMessage('');
+    let readable=false;
     try{
       const player=await roomPlayer().catch(()=>null);
       if(!player){setMessage('COULD NOT JOIN ROOM');return;}
       await runTransaction(db,async t=>{
+        readable=false;
         const ref=roomRef(entered);const snap=await t.get(ref);
+        readable=true;
         if(!snap.exists())throw new Error('ROOM NOT FOUND');
         const data=snap.data() as Room;
         if(data.creator.uid===uid)throw new Error('YOU ALREADY HOST THIS ROOM');
@@ -122,24 +144,19 @@ export default function OnlineLobbyScreen() {
       setCode(entered);void rememberRoom(uid,entered);
     }catch(e){
       // Our own checks throw plain Errors with a player-facing message. Firebase errors carry a code instead: outsiders
-      // may not read a room once it has a guest or has expired (firestore.rules), so a refused read means that.
+      // may not read a room once it has a guest or has expired (firestore.rules), so a refused read means that; a
+      // refusal after the room was read is about our own data, not the room.
       const code=(e as {code?:string}).code;
-      setMessage(code==='permission-denied'?'ROOM IS FULL OR CLOSED':code?'COULD NOT JOIN ROOM':e instanceof Error?e.message:'COULD NOT JOIN ROOM');
+      setMessage(code==='permission-denied'?(readable?'COULD NOT JOIN ROOM':'ROOM IS FULL OR CLOSED'):code?'COULD NOT JOIN ROOM':e instanceof Error?e.message:'COULD NOT JOIN ROOM');
     }finally{setBusy(null);}
   };
   const leave = async()=>{
-    try{if(code)await runTransaction(db,async transaction=>{
-      const ref=roomRef(code);const snapshot=await transaction.get(ref);
-      if(!snapshot.exists())return;
-      const current=snapshot.data() as Room;
-      const host=current.creator.uid===uid;
-      if(!host&&current.joiner?.uid!==uid)return;
-      if(current.status==='playing')transaction.update(ref,{[`exits.${host?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'});
-      else if(host)transaction.delete(ref);
-      else transaction.update(ref,{joiner:null,status:'waiting'});
-    });}
-    catch{setMessage('COULD NOT LEAVE ROOM. TRY AGAIN.');return;}
+    // While leaving, the room disappearing is our own doing, not "HOST CLOSED THE ROOM".
+    leaving.current=true;
+    try{if(code)await leaveLobbyRoom(code,uid);}
+    catch{leaving.current=false;setMessage('COULD NOT LEAVE ROOM. TRY AGAIN.');return;}
     setCode('');setRoom(null);setMode('entry');
+    leaving.current=false;
   };
   const ready = !!room?.joiner;
   // Every lobby message is a problem (room not found / full, bad code, host left, connection).

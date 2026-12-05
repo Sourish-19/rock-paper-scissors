@@ -102,6 +102,24 @@ export async function leaveFinishedRoom(code:string,uid:string) {
 }
 
 /**
+ * Leaving the lobby: the host closes (deletes) the room; a guest gives up the seat. A match that already started is
+ * quit. Also used when the lobby screen goes away without the Back button (a swipe, the system), so no room is left
+ * waiting for nobody.
+ */
+export async function leaveLobbyRoom(code:string,uid:string) {
+  await runTransaction(db,async transaction=>{
+    const ref=roomRef(code),snapshot=await transaction.get(ref);
+    if(!snapshot.exists())return;
+    const current=snapshot.data() as Room;
+    const host=current.creator.uid===uid;
+    if(!host&&current.joiner?.uid!==uid)return;
+    if(current.status==='playing')transaction.update(ref,{[`exits.${host?'creatorExited':'joinerExited'}`]:true,status:'finished',endedReason:'left'});
+    else if(host)transaction.delete(ref);
+    else transaction.update(ref,{joiner:null,status:'waiting'});
+  });
+}
+
+/**
  * Account deletion: take this account out of a room for good. A room it hosts is deleted. In a room it joined it
  * gives up the seat (lobby), quits (live match) or leaves (finished); and deletes the room where the rules let a
  * guest (finished with the host gone, or expired). A room that is already gone, or not this account's, is skipped.
