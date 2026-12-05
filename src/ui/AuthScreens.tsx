@@ -10,6 +10,9 @@ import { BackCloud, FrontCloud } from './motion';
 import { type Artwork } from './artwork';
 
 type Dialog = { art: Artwork; title?: string; body?: string; created?: boolean };
+/** Minimum password length: matches the password policy set in the Firebase console (Authentication → Settings). */
+const PASSWORD_MIN = 8;
+
 export function AuthScreen({ signup = false }: { signup?: boolean }) {
   const router = useRouter();
   const { setUserSession, setUserProfile } = useGameStore();
@@ -31,7 +34,9 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     if (code === 'auth/network-request-failed') { router.push({ pathname: '/no-internet', params: { returnTo: signup ? '/signup' : '/login' } }); return; }
     if (error instanceof UsernameTakenError) { setInvalid(['username']); setDialog({art:'authentiction_screen/username_taken.png'}); return; }
     if (code === 'auth/email-already-in-use') { setInvalid(['email']); setDialog({ art:'authentiction_screen/username_taken.png', title:'EMAIL TAKEN', body:'THIS EMAIL ADDRESS\nALREADY EXISTS.' }); }
-    else if (code === 'auth/weak-password') { setInvalid(['password']); setDialog({art:'authentiction_screen/weak_pass.png'}); }
+    else if (code === 'auth/weak-password' || (signup && code === 'auth/password-does-not-meet-requirements')) { setInvalid(['password']); setDialog({art:'authentiction_screen/weak_pass.png'}); }
+    // Firebase's password policy (8+ characters) refusing an older, shorter password at sign-in.
+    else if (code === 'auth/password-does-not-meet-requirements') { setInvalid(['password']); setDialog({art:'authentiction_screen/missing_info.png',title:'PASSWORD',body:'TAP FORGOT PASSWORD:\nIT NEEDS 8+ CHARACTERS.'}); }
     else if (code === 'auth/invalid-email' || code === 'auth/user-not-found') { setInvalid(['email']); setDialog({art:'authentiction_screen/login_failed_un.png'}); }
     else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') { setInvalid(['password']); setDialog({art:'authentiction_screen/login_failed_pass.png'}); }
     else if (code === 'auth/operation-not-allowed' || code === 'auth/unauthorized-domain') setDialog({art:'authentiction_screen/missing_info.png',title:'GOOGLE SIGN IN',body:'GOOGLE SIGN IN IS NOT\nAVAILABLE RIGHT NOW.'});
@@ -45,6 +50,8 @@ export function AuthScreen({ signup = false }: { signup?: boolean }) {
     if (missing.length) { setDialog({art:'authentiction_screen/missing_info.png',body:signup?'PLEASE ENTER USERNAME,\nEMAIL ID AND PASSWORD.':'PLEASE ENTER EMAIL ID\nAND PASSWORD.'}); return; }
     const name = username.trim();
     if (signup && !USERNAME_PATTERN.test(name)) { setInvalid(['username']); setDialog({art:'authentiction_screen/missing_info.png',title:'USERNAME',body:USERNAME_HINT}); return; }
+    // Same minimum as the Firebase password policy, checked here first so no request is made for a short password.
+    if (signup && password.length < PASSWORD_MIN) { setInvalid(['password']); setDialog({art:'authentiction_screen/weak_pass.png'}); return; }
     setBusy(true);
     try {
       if (signup) {
