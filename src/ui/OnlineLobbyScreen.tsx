@@ -153,8 +153,7 @@ export default function OnlineLobbyScreen() {
   const waitingForPlayer = useDots('Waiting for player...'), waitingForHost = useDots('Waiting for host to start...');
   const cards = (p:Player,x:number,label:string)=><View key={label}>
     <Label x={x} y={348} w={132} color="#ffda00" size={15.5}>{label}</Label>
-    {/* Both players bob in steps, out of time with each other, while the room is ready. */}
-    <Bob amplitude={3} period={2000} phase={x > 196 ? 0.5 : 0}><Art asset={p.gender==='female'?'online_duel_screen/female_player.png':'online_duel_screen/male_player.png'} x={x} y={375} w={132.25} /></Bob>
+    <Art asset={p.gender==='female'?'online_duel_screen/female_player.png':'online_duel_screen/male_player.png'} x={x} y={375} w={132.25} />
     <Label x={x+6} y={493} w={120} size={Math.min(14.5, 112 / Math.max(p.username.length, 1))}>{p.username.toUpperCase()}</Label>
     <Art asset="online_duel_screen/CROWN_BLOCKS.png" x={x+38} y={520} w={17} />
     <Label x={x+60} y={518} w={50} size={14} align="left">{p.crowns}</Label>
