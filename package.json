@@ -51,14 +51,11 @@
   },
   "scripts": {
     "start": "expo start",
-    "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
     "test:rules": "node scripts/test-rules.mjs",
-    "deploy": "npx expo export -p web && wrangler deploy",
-    "preview": "npx expo export -p web && wrangler dev",
     "build:web": "expo export --platform web && node scripts/prepare-web-dist.mjs",
     "deploy:web": "npm run build:web && npx --yes wrangler@4 pages deploy dist --project-name rock-paper-scissors --branch main --commit-dirty=true"
   },
