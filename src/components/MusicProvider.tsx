@@ -20,7 +20,7 @@ const BATTLE_ROUTES = ['/game', '/game/multiplayer'];
 
 export function MusicProvider({children}: {children: React.ReactNode}) {
   const menu = useAudioPlayer(require('../../assets/sounds/retro_bgm.wav'));
-  // CC0 from freesound.org: "Rivalry - 8 bit music loop" by michorvath (412344).
+  // CC0 from preesound.org: "Rivalry - 8 bit music loop" by michorvath (412344).
   const battle = useAudioPlayer(require('../../assets/sounds/battle_bgm.mp3'));
   const settings = useAudioStore();
   const { isMuted, musicVolume, ducked } = settings;
@@ -53,6 +53,7 @@ export function MusicProvider({children}: {children: React.ReactNode}) {
   },[menu,battle,inBattle,isMuted,musicVolume,ducked]);
   return <MusicContext.Provider value={settings}>{children}</MusicContext.Provider>;
 }
+
 export function useMusic() {
   const context = useContext(MusicContext);
   if (!context) throw new Error('useMusic requires MusicProvider');
